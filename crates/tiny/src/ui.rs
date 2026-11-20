@@ -60,6 +60,10 @@ impl UI {
         }
     }
 
+    pub(crate) fn take_initial_camp_hint(&self, channel: &ChanNameRef) -> bool {
+        self.sledteam_session.take_initial_camp_hint(channel)
+    }
+
     pub(crate) fn new_server_tab(&self, serv_name: &str, alias: Option<String>) {
         self.ui.new_server_tab(serv_name, alias);
         if let Some(logger) = &self.logger {

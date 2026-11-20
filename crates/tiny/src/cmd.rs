@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 
 // Sledteam-owned command dispatch lives separately from Tiny's native IRC commands.
 #[path = "sledteam_cmd.rs"]
-mod sledteam;
+pub(crate) mod sledteam;
 
 pub(crate) fn run_cmd(
     cmd: &str,
@@ -194,6 +194,7 @@ fn print_sledteam_help(ui: &UI) {
     ui.add_client_msg("", &MsgTarget::CurrentTab);
     heading(ui, "Terrain");
     entry(ui, command("ets"));
+    entry(ui, command("hint"));
     entry(ui, command("expedition"));
     entry(ui, command("trail"));
     entry(ui, command("span"));
@@ -861,6 +862,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
         assert_eq!(
             curated_names,
             [
+                "hint",
                 "help",
                 "ets",
                 "expedition",
@@ -881,6 +883,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
             "/help, /?                         - Show Sledteam commands",
             "Terrain",
             "/ets                              - Show journey position (expedition/trail/spans)",
+            "/hint                             - Explain this channel’s purpose",
             "/expedition <arg>                 - Manage expeditions",
             "/trail <arg>                      - Manage trails",
             "/span <arg>                       - Manage spans",

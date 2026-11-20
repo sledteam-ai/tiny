@@ -12,6 +12,9 @@ const ULID: &str = "01J00000000000000000000000";
 
 struct TestClient(Cell<usize>);
 impl Client for TestClient {
+    fn send_sledserv_request(&self, _: &str) {
+        panic!("unexpected request");
+    }
     fn get_serv_name(&self) -> &str {
         SERV
     }

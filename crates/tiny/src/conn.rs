@@ -24,9 +24,25 @@ pub(crate) trait Client {
     fn is_nick_accepted(&self) -> bool;
 
     fn join(&self, _chan: &ChanNameRef) {}
+
+    fn sledserv_request_fits(&self, _request: &str) -> bool {
+        true
+    }
+    fn send_sledserv_request(&self, request: &str);
 }
 
 impl Client for libtiny_client::Client {
+    fn sledserv_request_fits(&self, request: &str) -> bool {
+        self.split_privmsg(crate::sledserv::NICK.len(), request)
+            .next()
+            == Some(request)
+    }
+
+    fn send_sledserv_request(&self, request: &str) {
+        let mut client = self.clone();
+        client.privmsg(crate::sledserv::NICK, request, false);
+    }
+
     fn get_serv_name(&self) -> &str {
         self.get_serv_name()
     }
@@ -431,6 +447,18 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
 
             if nick == client.get_nick() {
                 crate::joins::own_join(ui, serv, &chan);
+                if ui.take_initial_camp_hint(&chan) {
+                    crate::cmd::sledteam::send_request(
+                        ui,
+                        client,
+                        libtiny_common::MsgSource::Chan {
+                            serv: serv.to_owned(),
+                            chan: chan.clone(),
+                        },
+                        "hint",
+                        false,
+                    );
+                }
             } else {
                 let nick = wire::drop_nick_prefix(&nick);
                 let ts = Some(time::now());

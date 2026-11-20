@@ -5,7 +5,8 @@
 
 use libtiny_common::CommandInfo;
 
-pub(crate) static SLEDTEAM_COMMANDS: [CommandInfo; 11] = [
+pub(crate) static SLEDTEAM_COMMANDS: [CommandInfo; 12] = [
+    CommandInfo::new("hint", "/hint", "Explain this channel’s purpose"),
     CommandInfo::new("help", "/help, /?", "Show Sledteam commands"),
     CommandInfo::new(
         "ets",

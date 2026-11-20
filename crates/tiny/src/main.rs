@@ -270,3 +270,6 @@ mod sledteam_launch_tests {
 
 #[cfg(test)]
 mod sledserv_connection_tests;
+
+#[cfg(test)]
+mod hint_tests;

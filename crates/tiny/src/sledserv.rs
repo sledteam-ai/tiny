@@ -257,6 +257,13 @@ fn format_response(response: Response, command_label: &str) -> Vec<String> {
         }
         Outcome::Ok { data: None } => vec![format!("Sledteam {}: ok", response.command)],
         Outcome::Ok { data: Some(data) } => {
+            if response.command == "travel.hint" {
+                return data
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(|text| text.lines().map(str::to_owned).collect())
+                    .unwrap_or_else(|| vec!["SledServ returned an invalid hint.".to_owned()]);
+            }
             if let Some(lines) = format_travel_tree(&response.command, &data) {
                 let mut labeled = Vec::with_capacity(lines.len() + 1);
                 labeled.push(command_label.to_owned());

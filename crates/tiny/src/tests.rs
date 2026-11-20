@@ -23,6 +23,9 @@ struct TestClient {
 }
 
 impl conn::Client for TestClient {
+    fn send_sledserv_request(&self, _: &str) {
+        panic!("unexpected request");
+    }
     fn get_serv_name(&self) -> &str {
         SERV_NAME
     }

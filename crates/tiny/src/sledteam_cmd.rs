@@ -3,8 +3,9 @@
 use super::{Cmd, CmdArgs, find_client};
 use libtiny_common::{MsgSource, MsgTarget};
 
-static COMMANDS: [&Cmd; 5] = [
+static COMMANDS: [&Cmd; 6] = [
     &ETS_CMD,
+    &HINT_CMD,
     &EXPEDITION_CMD,
     &SPAN_CMD,
     &TRAIL_CMD,
@@ -13,6 +14,22 @@ static COMMANDS: [&Cmd; 5] = [
 
 pub(super) fn commands() -> impl Iterator<Item = &'static Cmd> {
     COMMANDS.into_iter()
+}
+
+static HINT_CMD: Cmd = Cmd {
+    name: "hint",
+    cmd_fn: hint,
+    summary: "Explain the purpose of this Terrain channel",
+    usage: "`/hint`",
+};
+
+fn hint(args: CmdArgs) {
+    if !args.args.is_empty() {
+        return args
+            .ui
+            .show_command_feedback(&["Usage: /hint".to_owned()], &MsgTarget::CurrentTab);
+    }
+    send_sledserv(args, "hint");
 }
 
 static ETS_CMD: Cmd = Cmd {
@@ -100,9 +117,9 @@ fn send_sledserv(args: CmdArgs, command: &str) {
     send_request(ui, client, src, &msg, false);
 }
 
-pub(super) fn send_request(
+pub(crate) fn send_request(
     ui: &crate::ui::UI,
-    client: &mut libtiny_client::Client,
+    client: &dyn crate::conn::Client,
     src: MsgSource,
     command: &str,
     join: bool,
@@ -110,11 +127,7 @@ pub(super) fn send_request(
     let request_id = ulid::Ulid::new().to_string();
     // Label resolution previously used a raw request with no Terrain origin.
     let request = encode_request(&src, command, &request_id, !join);
-    if client
-        .split_privmsg(crate::sledserv::NICK.len(), &request)
-        .next()
-        != Some(&request)
-    {
+    if !client.sledserv_request_fits(&request) {
         ui.show_command_feedback(
             &["SledServ request exceeds one IRC message; shorten the command.".to_owned()],
             &MsgTarget::CurrentTab,
@@ -133,7 +146,7 @@ pub(super) fn send_request(
         );
         return;
     }
-    client.privmsg(crate::sledserv::NICK, &request, false);
+    client.send_sledserv_request(&request);
 }
 
 // An address is only a candidate Terrain identity. SledServ determines its kind.

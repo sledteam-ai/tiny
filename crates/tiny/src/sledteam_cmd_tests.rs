@@ -32,7 +32,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
                         .unwrap();
                 } else if line.starts_with("PRIVMSG ") {
                     privmsgs.push(line);
-                    if privmsgs.len() == 11 {
+                    if privmsgs.len() == 12 {
                         break;
                     }
                 }
@@ -106,6 +106,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
 
         run_cmd(&format!("trail add {}", "x".repeat(600)), source.clone(), &defaults, &ui, &mut clients);
         assert!(ui.pending_sledserv_origins().is_empty());
+        run_cmd("hint", source.clone(), &defaults, &ui, &mut clients);
         run_cmd("ets", source.clone(), &defaults, &ui, &mut clients);
         assert!(!ui.user_tab_exists("127.0.0.1", crate::sledserv::NICK));
         run_cmd(
@@ -175,6 +176,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
                 source.clone(),
                 source.clone(),
                 source.clone(),
+                source.clone(),
                 source
             ]
         );
@@ -190,10 +192,11 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
             assert!(ids.insert(id.to_owned()));
             format!("PRIVMSG SledServ :{envelope}")
         }).collect();
-        assert_eq!(ids.len(), 6);
+        assert_eq!(ids.len(), 7);
         assert_eq!(
             messages,
             vec![
+                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"hint","origin":"01J00000000000000000000000"})),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"ets","origin":"01J00000000000000000000000"})).to_owned(),
                 "PRIVMSG SledServ :ets".to_owned(),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition add Find Magnetic North --project-root /tmp/fmn","origin":"01J00000000000000000000000"}))

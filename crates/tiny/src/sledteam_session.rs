@@ -15,13 +15,13 @@ const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SledteamSession {
     terrain: Vec<TerrainChannel>,
+    initial_camp_hint: Rc<RefCell<Option<ChanName>>>,
     labels: Rc<RefCell<HashMap<ChanName, String>>>,
 }
 
 #[derive(Debug, Clone)]
 struct TerrainChannel {
     channel: ChanName,
-    #[allow(dead_code)]
     kind: TerrainKind,
 }
 
@@ -75,7 +75,29 @@ impl SledteamSession {
                 kind: entry.kind,
             });
         }
+        if let Some(channel) = snapshot.initial_camp_hint {
+            let channel = ChanName::new(channel);
+            if !session
+                .terrain
+                .iter()
+                .any(|entry| entry.channel == channel && entry.kind == TerrainKind::Expedition)
+            {
+                return Err("initial camp hint must name a launch Expedition channel".to_owned());
+            }
+            *session.initial_camp_hint.borrow_mut() = Some(channel);
+        }
         Ok(session)
+    }
+
+    // Shared by UI clones; consuming the launch intent survives connection replacement.
+    pub(crate) fn take_initial_camp_hint(&self, channel: &ChanNameRef) -> bool {
+        let mut pending = self.initial_camp_hint.borrow_mut();
+        if pending.as_deref() == Some(channel) {
+            pending.take();
+            true
+        } else {
+            false
+        }
     }
 
     pub(crate) fn channels(&self) -> Vec<ChanName> {
@@ -111,6 +133,8 @@ pub(crate) fn is_canonical_ulid(value: &str) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SnapshotWire {
+    #[serde(default)]
+    initial_camp_hint: Option<String>,
     schema_version: u32,
     terrain: Vec<TerrainWire>,
 }
