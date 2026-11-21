@@ -10,6 +10,7 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 const SERV: &str = "irc";
 const CAMP: &str = "#01J00000000000000000000000";
 const TRAIL: &str = "#01J00000000000000000000001";
+const SPAN: &str = "#01J00000000000000000000002";
 
 #[derive(Clone, Default)]
 struct Client(Rc<RefCell<Vec<String>>>);
@@ -30,7 +31,8 @@ impl conn::Client for Client {
 fn session(initial: bool) -> SledteamSession {
     let mut descriptor = serde_json::json!({"schema_version":1,"terrain":[
         {"channel":CAMP,"kind":"expedition","label":"camp"},
-        {"channel":TRAIL,"kind":"trail","label":"Explore"}
+        {"channel":TRAIL,"kind":"trail","label":"Explore"},
+        {"channel":SPAN,"kind":"span","label":"Implement"}
     ]});
     if initial {
         descriptor["initial_camp_hint"] = serde_json::json!(CAMP);
@@ -120,7 +122,7 @@ impl Fixture {
         serde_json::from_str(&self.client.0.borrow()[index]).unwrap()
     }
     async fn reply(&self, request: &serde_json::Value, text: &str) {
-        self.event(message(
+        let event = message(
             sledserv::NICK,
             Cmd::PRIVMSG {
                 ctcp: None,
@@ -130,8 +132,15 @@ impl Fixture {
                 "command":"travel.hint","status":"ok","data":{"kind":"expedition","text":text}})
                 .to_string(),
             },
-        ))
-        .await;
+        );
+        // The client emits a single MultilineMsg after reconstructing long envelopes.
+        let event = match event {
+            libtiny_client::Event::Msg(msg) if text.len() > 512 => {
+                libtiny_client::Event::MultilineMsg(msg)
+            }
+            event => event,
+        };
+        self.event(event).await;
     }
 }
 impl Drop for Fixture {
@@ -181,8 +190,14 @@ fn camp_is_painted_before_one_automatic_request_and_reply_uses_existing_renderin
             assert_eq!(request["command"], "hint");
             assert_eq!(request["origin"], &CAMP[1..]);
             assert_eq!(request["schema_version"], 1);
-            f.reply(&request, "Scope guidance.\nKeep exploring here.")
-                .await;
+            f.reply(
+                &request,
+                &format!(
+                    "{}\nScope guidance.\nKeep exploring here.",
+                    "Planning guidance. ".repeat(50)
+                ),
+            )
+            .await;
             assert!(f.screen().contains("Scope guidance."));
             assert!(f.screen().contains("Keep exploring here."));
             assert!(!f.screen().contains("schema_version"));
@@ -214,6 +229,56 @@ fn manual_hint_and_response_are_immediate_while_automatic_hint_is_pending() {
         arrive().await;
         assert_eq!(f.requests(), 2);
         assert_ne!(f.request(1)["request_id"], manual["request_id"]);
+    });
+}
+
+#[test]
+fn long_hint_replies_follow_request_ids_back_to_each_origin() {
+    run(async {
+        let f = Fixture::new(false, 100, 24).await;
+        for channel in [CAMP, TRAIL, SPAN] {
+            f.event(join(channel)).await;
+            crate::cmd::sledteam::send_request(
+                &f.ui,
+                &f.client,
+                MsgSource::Chan {
+                    serv: SERV.into(),
+                    chan: ChanName::new(channel.into()),
+                },
+                "hint",
+                false,
+            );
+        }
+        assert_eq!(f.requests(), 3);
+        for (index, channel, label) in [
+            (2, SPAN, "Span guidance"),
+            (1, TRAIL, "Trail guidance"),
+            (0, CAMP, "Camp guidance"),
+        ] {
+            let request = f.request(index);
+            assert_eq!(request["origin"], &channel[1..]);
+            f.reply(
+                &request,
+                &format!("{}\n{label}", "Readable guidance. ".repeat(50)),
+            )
+            .await;
+        }
+        assert!(f.ui.pending_sledserv_origins().is_empty());
+        for (channel, expected, others) in [
+            (CAMP, "Camp guidance", ["Trail guidance", "Span guidance"]),
+            (TRAIL, "Trail guidance", ["Camp guidance", "Span guidance"]),
+            (SPAN, "Span guidance", ["Camp guidance", "Trail guidance"]),
+        ] {
+            f.tui.focus_chan_tab(SERV, &ChanName::new(channel.into()));
+            f.tui.draw();
+            let screen = f.screen();
+            assert!(screen.contains(expected), "{screen}");
+            for other in others {
+                assert!(!screen.contains(other));
+            }
+            assert!(!screen.contains("schema_version"));
+            assert!(!screen.contains("travel.hint"));
+        }
     });
 }
 #[test]
