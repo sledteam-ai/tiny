@@ -79,6 +79,7 @@ pub struct TUI {
 
     tabs: Vec<Tab>,
     active_idx: usize,
+    pub(crate) focus_history: crate::focus_history::FocusHistory,
     width: i32,
     height: i32,
     h_scroll: i32,
@@ -167,6 +168,7 @@ impl TUI {
             msg_layout: Layout::Compact,
             tabs: Vec::new(),
             active_idx: 0,
+            focus_history: Default::default(),
             width,
             height,
             h_scroll: 0,
@@ -859,6 +861,8 @@ impl TUI {
     }
 
     pub fn draw(&mut self) {
+        self.focus_history
+            .observe(self.tabs[self.active_idx].src.clone());
         self.tb.clear();
 
         if self.height < 2 {

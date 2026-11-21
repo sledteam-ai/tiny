@@ -1,10 +1,12 @@
 #![allow(clippy::zero_prefixed_literal)]
 
+mod camp_arrival;
 mod cli;
 mod cmd;
 mod command_metadata;
 mod config;
 mod conn;
+mod conn_task;
 mod debug_logging;
 mod joins;
 mod sledserv;

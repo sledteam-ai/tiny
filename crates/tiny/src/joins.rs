@@ -27,6 +27,13 @@ struct Connection {
 pub(crate) struct JoinIntents(Rc<RefCell<HashMap<String, Connection>>>);
 
 impl JoinIntents {
+    pub(crate) fn is_joined(&self, serv: &str, channel: &ChanNameRef) -> bool {
+        self.0
+            .borrow()
+            .get(serv)
+            .is_some_and(|connection| !connection.ended && connection.joined.contains(channel))
+    }
+
     pub(crate) fn end_connection(&self, serv: &str) {
         self.reset(serv, true);
     }

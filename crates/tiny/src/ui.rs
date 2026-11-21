@@ -43,6 +43,7 @@ pub(crate) struct UI {
     ui: TUI,
     logger: Option<Logger>,
     sledserv_requests: PendingRequests,
+    pub(crate) camp_arrival: crate::camp_arrival::Arrival,
     pub(crate) joins: crate::joins::JoinIntents,
     intentional_shutdowns: Rc<RefCell<HashSet<String>>>,
     sledteam_session: SledteamSession,
@@ -54,6 +55,7 @@ impl UI {
             ui,
             logger,
             sledserv_requests: PendingRequests::default(),
+            camp_arrival: crate::camp_arrival::Arrival::default(),
             joins: crate::joins::JoinIntents::default(),
             intentional_shutdowns: Rc::new(RefCell::new(HashSet::new())),
             sledteam_session,
@@ -155,7 +157,10 @@ impl UI {
         chan: &ChanNameRef,
     ));
 
-    delegate_ui!(draw());
+    pub(crate) fn draw(&self) {
+        self.camp_arrival.observe(self);
+        self.ui.draw();
+    }
     delegate_ui!(add_err_msg(msg: &str, ts: Tm, target: &MsgTarget,));
     delegate_ui!(add_client_err_msg(msg: &str, target: &MsgTarget,));
     delegate_ui!(show_command_feedback(lines: &[String], target: &MsgTarget,));
@@ -169,6 +174,10 @@ impl UI {
         chan_name: Option<&ChanNameRef>,
         config: TabConfig,
     ));
+
+    pub(crate) fn focus_revision(&self) -> Option<u64> {
+        self.ui.focus_revision()
+    }
 
     pub(crate) fn current_tab(&self) -> Option<MsgSource> {
         self.ui.current_tab()
@@ -256,6 +265,7 @@ impl UI {
     }
 
     pub(crate) fn quit(&self, msg: Option<String>) {
+        self.camp_arrival.cancel();
         self.ui.quit(msg);
     }
 
@@ -291,6 +301,7 @@ fn handle_input_ev(
     use libtiny_common::Event::*;
     match ev {
         Quit { msg } => {
+            ui.camp_arrival.cancel();
             for client in clients {
                 client.quit(msg.clone());
             }

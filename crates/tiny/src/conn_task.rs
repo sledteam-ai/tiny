@@ -1,0 +1,76 @@
+//! Connection task owns arrival timers and stops them with its lifetime.
+use crate::{
+    conn::{Client, handle_conn_ev},
+    ui::UI,
+};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio_stream::{StreamExt, wrappers::ReceiverStream};
+const INTENTIONAL_SHUTDOWN_LINGER: Duration = Duration::from_millis(600);
+
+pub(crate) async fn task(
+    rcv_ev: mpsc::Receiver<libtiny_client::Event>,
+    ui: UI,
+    client: Box<dyn Client>,
+) {
+    task_with_linger(rcv_ev, ui, client, INTENTIONAL_SHUTDOWN_LINGER).await;
+}
+
+pub(crate) async fn task_with_linger(
+    rcv_ev: mpsc::Receiver<libtiny_client::Event>,
+    ui: UI,
+    client: Box<dyn Client>,
+    intentional_shutdown_linger: Duration,
+) {
+    let _connection_lifetime =
+        crate::sledserv::ConnectionLifetime::begin(&ui, client.get_serv_name());
+    let mut rcv_ev = ReceiverStream::new(rcv_ev);
+    let mut arrival: Option<crate::camp_arrival::PendingArrival> = None;
+    loop {
+        let ev = tokio::select! {
+            // Process already queued invalidations before a due presentation timer.
+            biased;
+            ev = rcv_ev.next() => match ev {
+                Some(ev) => ev,
+                None => return,
+            },
+            _ = async {
+                match &arrival {
+                    Some(pending) => tokio::time::sleep_until(pending.deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                if _connection_lifetime.is_current() {
+                    if let Some(pending) = arrival.take() {
+                        pending.deliver(&ui, &*client);
+                        ui.draw();
+                    }
+                } else {
+                    return;
+                }
+                continue;
+            }
+        };
+        if !_connection_lifetime.is_current() {
+            return;
+        }
+        let camp = crate::camp_arrival::own_join_channel(&ev, &*client);
+        if handle_conn_ev(&ui, &*client, ev) {
+            ui.camp_arrival.cancel();
+            // Let the application-wide quit event send the sole Client::quit command.
+            tokio::time::sleep(intentional_shutdown_linger).await;
+            ui.clear_terminal_on_exit();
+            ui.quit(None);
+            return;
+        }
+        ui.draw();
+        // draw/present has flushed the focused camp before starting its reading interval.
+        if let Some(channel) = camp {
+            if ui.take_initial_camp_hint(&channel) {
+                arrival = ui
+                    .camp_arrival
+                    .schedule(&ui, client.get_serv_name(), channel);
+            }
+        }
+    }
+}

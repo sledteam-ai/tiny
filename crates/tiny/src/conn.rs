@@ -7,13 +7,6 @@ use crate::ui::UI;
 use libtiny_common::{ChanNameRef, MsgTarget, TabStyle};
 use libtiny_wire as wire;
 
-use tokio::sync::mpsc;
-use tokio_stream::StreamExt;
-use tokio_stream::wrappers::ReceiverStream;
-
-use std::time::Duration;
-
-const INTENTIONAL_SHUTDOWN_LINGER: Duration = Duration::from_millis(600);
 const SLEDTEAM_SHUTDOWN_ERROR: &str = "SLEDTEAM_SHUTDOWN Sledteam runtime is shutting down";
 
 pub(crate) trait Client {
@@ -61,38 +54,9 @@ impl Client for libtiny_client::Client {
     }
 }
 
-pub(crate) async fn task(
-    rcv_ev: mpsc::Receiver<libtiny_client::Event>,
-    ui: UI,
-    client: Box<dyn Client>,
-) {
-    task_with_linger(rcv_ev, ui, client, INTENTIONAL_SHUTDOWN_LINGER).await;
-}
-
-pub(crate) async fn task_with_linger(
-    rcv_ev: mpsc::Receiver<libtiny_client::Event>,
-    ui: UI,
-    client: Box<dyn Client>,
-    intentional_shutdown_linger: Duration,
-) {
-    let _connection_lifetime =
-        crate::sledserv::ConnectionLifetime::begin(&ui, client.get_serv_name());
-    let mut rcv_ev = ReceiverStream::new(rcv_ev);
-    while let Some(ev) = rcv_ev.next().await {
-        if !_connection_lifetime.is_current() {
-            return;
-        }
-        if handle_conn_ev(&ui, &*client, ev) {
-            // Let the application-wide quit event send the sole Client::quit command. Sending it
-            // through this client clone first would close the command receiver before that event.
-            tokio::time::sleep(intentional_shutdown_linger).await;
-            ui.clear_terminal_on_exit();
-            ui.quit(None);
-            return;
-        }
-        ui.draw();
-    }
-}
+pub(crate) use crate::conn_task::task;
+#[cfg(test)]
+pub(crate) use crate::conn_task::task_with_linger;
 
 pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::Event) -> bool {
     crate::joins::observe_event(ui, client, &ev);
@@ -447,18 +411,6 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
 
             if nick == client.get_nick() {
                 crate::joins::own_join(ui, serv, &chan);
-                if ui.take_initial_camp_hint(&chan) {
-                    crate::cmd::sledteam::send_request(
-                        ui,
-                        client,
-                        libtiny_common::MsgSource::Chan {
-                            serv: serv.to_owned(),
-                            chan: chan.clone(),
-                        },
-                        "hint",
-                        false,
-                    );
-                }
             } else {
                 let nick = wire::drop_nick_prefix(&nick);
                 let ts = Some(time::now());
@@ -787,9 +739,4 @@ fn mention_check() {
     assert!(mentions_user(" abc,", "abc"));
     assert!(!mentions_user(" aaaa ", "aa"));
     assert!(mentions_user(" aa,aa ", "aa"));
-}
-
-#[test]
-fn intentional_shutdown_uses_brief_linger() {
-    assert_eq!(INTENTIONAL_SHUTDOWN_LINGER, Duration::from_millis(600));
 }

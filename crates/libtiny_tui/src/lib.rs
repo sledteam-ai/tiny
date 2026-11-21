@@ -6,6 +6,7 @@ mod command_completion;
 mod composer;
 pub mod config;
 mod exit_dialogue;
+mod focus_history;
 mod input_area;
 mod key_map;
 mod line_split;
@@ -344,6 +345,13 @@ impl TUI {
             Some(tui) => tui.borrow().user_tab_exists(serv_name, nick),
             None => false,
         }
+    }
+
+    /// Changes whenever a different tab has been painted, including input-only switches.
+    pub fn focus_revision(&self) -> Option<u64> {
+        self.inner
+            .upgrade()
+            .map(|tui| tui.borrow().focus_history.revision())
     }
 
     pub fn current_tab(&self) -> Option<MsgSource> {
