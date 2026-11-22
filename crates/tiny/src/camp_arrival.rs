@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const CAMP_ARRIVAL_INTERVAL: Duration = Duration::from_millis(1200);
+pub(crate) const CAMP_ARRIVAL_INTERVAL: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, Default)]
 pub(crate) struct Arrival(Rc<RefCell<Option<Reservation>>>);
