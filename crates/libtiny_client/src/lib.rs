@@ -2,6 +2,8 @@
 #![allow(clippy::cognitive_complexity)]
 
 mod multiline;
+mod outbound;
+pub use outbound::MultilineError;
 mod pinger;
 mod state;
 mod stream;
@@ -226,21 +228,6 @@ impl Client {
         self.msg_chan
             .try_send(Cmd::Msg(wire_fn(target, msg)))
             .unwrap();
-    }
-
-    /// Send multiple composed lines as one IRCv3 multiline message when both
-    /// required capabilities were negotiated. Returns whether a batch was sent.
-    pub fn multiline_privmsg(&mut self, target: &str, lines: &[String]) -> bool {
-        let Some((max_bytes, max_lines)) = self.state.multiline_limits() else {
-            return false;
-        };
-        let reference = self.state.next_batch_reference();
-        let Some(msg) = wire::multiline_privmsg(target, lines, &reference, max_bytes, max_lines)
-        else {
-            return false;
-        };
-        self.msg_chan.try_send(Cmd::Msg(msg)).unwrap();
-        true
     }
 
     /// Join the given list of channels.

@@ -255,6 +255,7 @@ macro_rules! delegate {
 impl TUI {
     delegate!(draw());
     delegate!(set_command_completions(commands: &'static [libtiny_common::CommandInfo],));
+    delegate!(restore_composition(lines: &[String], target: &MsgTarget,));
     delegate!(show_command_feedback(lines: &[String], target: &MsgTarget,));
     delegate!(new_server_tab(serv_name: &str, alias: Option<String>,));
     delegate!(close_server_tab(serv_name: &str,));

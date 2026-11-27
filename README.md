@@ -165,6 +165,14 @@ server by passing `libera` as a command line argument.
 
 You can use `--config <path>` to specify your config file location.
 
+### Sending compositions
+
+Short single lines use ordinary PRIVMSG. With negotiated IRCv3 `batch` and
+`draft/multiline` support, long single lines and multiline composer submissions
+travel as one logical message. Fragmentation preserves Unicode, whitespace,
+blank lines and explicit newlines within the server's byte and fragment limits.
+Ordinary IRC sessions retain separate-PRIVMSG fallback when a batch cannot be sent.
+
 ### Sledteam launch sessions
 
 The Sledteam fork also accepts `--sledteam-session <JSON>`. Sled supplies this
@@ -177,6 +185,12 @@ and Span tabs use their supplied names. Friendly labels also apply to
 
 The snapshot is not a live state feed. Tiny does not refresh memberships or
 labels after launch, and Sled has no ongoing posture role in this tranche.
+
+For conversational terrain identified by the launch snapshot or SledServ channel
+resolution, Tiny rejects compositions that need a batch when multiline is
+unavailable or its negotiated limits cannot accommodate the composition. Nothing
+is sent or echoed as successful. The diagnostic explains the failure, and the
+text is restored to that tab's composer for editing or retry with `C-s`.
 
 ## Key bindings
 

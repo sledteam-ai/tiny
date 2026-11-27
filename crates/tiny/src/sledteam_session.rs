@@ -1,4 +1,4 @@
-//! Sledteam launch-session presentation adapter.
+//! Sledteam launch-session presentation and conversational integrity policy.
 //!
 //! The snapshot is a one-shot input from Sled. Canonical IRC channel names
 //! remain the keys; terrain kinds and labels exist only for presentation.
@@ -34,6 +34,38 @@ pub(crate) enum TerrainKind {
 }
 
 impl SledteamSession {
+    // Only identities supplied by the session or resolved through SledServ are
+    // conversational terrain. Never classify arbitrary IRC channels by their spelling.
+    pub(crate) fn utterance_rejection(
+        &self,
+        source: &libtiny_common::MsgSource,
+        error: libtiny_client::MultilineError,
+    ) -> Option<String> {
+        let chan = match source {
+            libtiny_common::MsgSource::Chan { chan, .. } => chan.as_ref(),
+            // `/msg` routes its explicit target through the query submission path.
+            libtiny_common::MsgSource::User { nick, .. } => ChanNameRef::new(nick),
+            libtiny_common::MsgSource::Serv { .. } => return None,
+        };
+        if !self.labels.borrow().contains_key(chan) {
+            return None;
+        }
+        let reason = match error {
+            libtiny_client::MultilineError::Unavailable => {
+                "IRCv3 multiline capability is unavailable".to_owned()
+            }
+            libtiny_client::MultilineError::CannotFrame {
+                max_bytes,
+                max_lines,
+            } => format!(
+                "the composition cannot be framed within the negotiated limits ({max_bytes} bytes, {max_lines} fragments)"
+            ),
+        };
+        Some(format!(
+            "Cannot send utterance intact: {reason}. Nothing was sent; the composition is restored in the composer for editing or retry."
+        ))
+    }
+
     pub(crate) fn parse(json: &str) -> Result<Self, String> {
         let snapshot: SnapshotWire = serde_yaml::from_str(json)
             .map_err(|error| format!("invalid Sledteam session snapshot: {error}"))?;
@@ -150,6 +182,47 @@ struct TerrainWire {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integrity_policy_uses_registered_identity_including_explicit_message_targets() {
+        use libtiny_client::MultilineError;
+        use libtiny_common::MsgSource;
+        let session = SledteamSession::default();
+        let channel = ChanName::new("#01J00000000000000000000000".into());
+        let source = MsgSource::Chan {
+            serv: "irc.example".into(),
+            chan: channel.clone(),
+        };
+        assert!(
+            session
+                .utterance_rejection(&source, MultilineError::Unavailable)
+                .is_none()
+        );
+        session.set_channel_label(channel.clone(), "resolved terrain".into());
+        for source in [
+            source,
+            MsgSource::User {
+                serv: "irc.example".into(),
+                nick: channel.display().into(),
+            },
+        ] {
+            assert!(
+                session
+                    .utterance_rejection(&source, MultilineError::Unavailable)
+                    .unwrap()
+                    .contains("capability is unavailable")
+            );
+        }
+        let query = MsgSource::User {
+            serv: "irc.example".into(),
+            nick: "ordinary-user".into(),
+        };
+        assert!(
+            session
+                .utterance_rejection(&query, MultilineError::Unavailable)
+                .is_none()
+        );
+    }
 
     #[test]
     fn parses_canonical_channels_labels_and_kinds() {

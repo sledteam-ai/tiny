@@ -1291,6 +1291,14 @@ impl TUI {
         });
     }
 
+    // Submission events have already cleared their editing surface. Restore to
+    // the originating tab, even if focus moved before the rejection arrived.
+    pub(crate) fn restore_composition(&mut self, lines: &[String], target: &MsgTarget) {
+        self.apply_to_target(target, false, &mut |tab: &mut Tab, _| {
+            tab.widget.paste_into_composer(&lines.join("\n"));
+        });
+    }
+
     pub(crate) fn show_command_feedback(&mut self, lines: &[String], target: &MsgTarget) {
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
             tab.widget.show_command_feedback(lines);

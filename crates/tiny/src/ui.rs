@@ -322,57 +322,7 @@ fn handle_input_ev(
 }
 
 fn send_lines(ui: &UI, clients: &mut [Client], src: &MsgSource, lines: Vec<String>) {
-    if lines.is_empty() {
-        return;
-    }
-
-    if src.serv_name() == "mentions" || matches!(src, MsgSource::Serv { .. }) {
-        for line in lines {
-            send_msg(ui, clients, src, line, false);
-        }
-        return;
-    }
-
-    let client = clients
-        .iter_mut()
-        .find(|client| client.get_serv_name() == src.serv_name())
-        .unwrap();
-    let (ui_target, msg_target): (MsgTarget, &str) = match src {
-        MsgSource::Chan { serv, chan } => (MsgTarget::Chan { serv, chan }, chan.display()),
-        MsgSource::User { serv, nick } => {
-            let ui_target =
-                if nick.eq_ignore_ascii_case("nickserv") || nick.eq_ignore_ascii_case("chanserv") {
-                    MsgTarget::Server { serv }
-                } else {
-                    MsgTarget::User { serv, nick }
-                };
-            (ui_target, nick)
-        }
-        MsgSource::Serv { .. } => unreachable!(),
-    };
-
-    if client.multiline_privmsg(msg_target, &lines) {
-        let ts = time::now();
-        let nick = client.get_nick();
-        ui.add_multiline_privmsg(&nick, &lines, ts, &ui_target, false);
-        return;
-    }
-
-    // Preserve Tiny's pre-multiline fallback, including its representation of
-    // composer blank lines as a single-space PRIVMSG.
-    for line in lines {
-        send_msg(
-            ui,
-            clients,
-            src,
-            if line.is_empty() {
-                " ".to_owned()
-            } else {
-                line
-            },
-            false,
-        );
-    }
+    send_composition(ui, clients, src, lines, false, true);
 }
 
 pub(crate) fn send_msg(
@@ -382,6 +332,20 @@ pub(crate) fn send_msg(
     msg: String,
     is_action: bool,
 ) {
+    send_composition(ui, clients, src, vec![msg], is_action, false);
+}
+
+fn send_composition(
+    ui: &UI,
+    clients: &mut [Client],
+    src: &MsgSource,
+    lines: Vec<String>,
+    is_action: bool,
+    from_composer: bool,
+) {
+    if lines.is_empty() {
+        return;
+    }
     if src.serv_name() == "mentions" {
         if clients.is_empty() {
             ui.add_client_err_msg(
@@ -410,7 +374,9 @@ pub(crate) fn send_msg(
         match src {
             MsgSource::Serv { .. } => {
                 // We don't split raw messages to 512-bytes long chunks.
-                client.raw_msg(&msg);
+                for line in &lines {
+                    client.raw_msg(line);
+                }
                 return;
             }
 
@@ -429,16 +395,51 @@ pub(crate) fn send_msg(
         }
     };
 
+    let needs_batch = !is_action
+        && (lines.len() > 1
+            || client.split_privmsg(msg_target.len(), &lines[0]).next() != Some(lines[0].as_str()));
+    if needs_batch {
+        match client.try_multiline_privmsg(msg_target, &lines) {
+            Ok(()) => {
+                ui.add_multiline_privmsg(
+                    &client.get_nick(),
+                    &lines,
+                    time::now(),
+                    &ui_target,
+                    false,
+                );
+                return;
+            }
+            Err(error) => {
+                if let Some(reason) = ui.sledteam_session.utterance_rejection(src, error) {
+                    ui.add_client_err_msg(&reason, &ui_target);
+                    ui.ui.restore_composition(&lines, &ui_target);
+                    return;
+                }
+            }
+        }
+    }
+
     let ts = time::now();
-    let extra_len = msg_target.len()
-        + if is_action {
-            9 // "\0x1ACTION \0x1".len()
+    let extra_len = msg_target.len() + if is_action { 9 } else { 0 };
+    for line in &lines {
+        // Retain ordinary IRC's historical blank-line and fragmentation fallback.
+        let msg = if from_composer && line.is_empty() {
+            " "
         } else {
-            0
+            line
         };
-    for msg in client.split_privmsg(extra_len, &msg) {
-        client.privmsg(msg_target, msg, is_action);
-        ui.add_privmsg(&client.get_nick(), msg, ts, &ui_target, false, is_action);
+        for fragment in client.split_privmsg(extra_len, msg) {
+            client.privmsg(msg_target, fragment, is_action);
+            ui.add_privmsg(
+                &client.get_nick(),
+                fragment,
+                ts,
+                &ui_target,
+                false,
+                is_action,
+            );
+        }
     }
 }
 
@@ -481,3 +482,7 @@ pub(crate) enum SledservReply {
     Join { ulid: String, label: String },
     BackgroundJoin { ulid: String, label: String },
 }
+
+#[cfg(test)]
+#[path = "submission_tests.rs"]
+mod submission_tests;
