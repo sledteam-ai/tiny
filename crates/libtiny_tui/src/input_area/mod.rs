@@ -127,10 +127,6 @@ impl InputArea {
         self.nick = Some(Nickname::new(value, color))
     }
 
-    pub(crate) fn get_nick(&self) -> Option<String> {
-        self.nick.as_ref().map(|nick| nick.value.clone())
-    }
-
     pub(crate) fn text(&self) -> String {
         match self.mode {
             Mode::Edit | Mode::Autocomplete { .. } => self.buffer.get_buffer().iter().collect(),

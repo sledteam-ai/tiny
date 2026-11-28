@@ -4,17 +4,20 @@
 //! remain the keys; terrain kinds and labels exist only for presentation.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 use std::rc::Rc;
 
 use libtiny_common::{ChanName, ChanNameRef};
-use serde::Deserialize;
+use serde::de::{Error, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SledteamSession {
     terrain: Vec<TerrainChannel>,
+    musher_nick: String,
+    participants: Rc<BTreeMap<String, String>>,
     initial_camp_hint: Rc<RefCell<Option<ChanName>>>,
     labels: Rc<RefCell<HashMap<ChanName, String>>>,
 }
@@ -47,7 +50,14 @@ impl SledteamSession {
             libtiny_common::MsgSource::User { nick, .. } => ChanNameRef::new(nick),
             libtiny_common::MsgSource::Serv { .. } => return None,
         };
-        if !self.labels.borrow().contains_key(chan) {
+        let managed_direct = match source {
+            libtiny_common::MsgSource::User { nick, .. } => self
+                .participants
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case(nick)),
+            _ => false,
+        };
+        if !managed_direct && !self.labels.borrow().contains_key(chan) {
             return None;
         }
         let reason = match error {
@@ -67,7 +77,7 @@ impl SledteamSession {
     }
 
     pub(crate) fn parse(json: &str) -> Result<Self, String> {
-        let snapshot: SnapshotWire = serde_yaml::from_str(json)
+        let snapshot: SnapshotWire = serde_json::from_str(json)
             .map_err(|error| format!("invalid Sledteam session snapshot: {error}"))?;
         if snapshot.schema_version != SCHEMA_VERSION {
             return Err(format!(
@@ -76,7 +86,22 @@ impl SledteamSession {
             ));
         }
 
-        let mut session = Self::default();
+        for (nick, label) in &snapshot.participants {
+            if !nick.strip_prefix("role-").is_some_and(is_canonical_ulid) {
+                return Err(format!("participant nickname is not canonical: {nick:?}"));
+            }
+            if label.trim().is_empty() {
+                return Err(format!("participant {nick} has a blank label"));
+            }
+        }
+        if !snapshot.participants.contains_key(&snapshot.musher_nick) {
+            return Err("musher_nick must name a launch participant".to_owned());
+        }
+        let mut session = Self {
+            musher_nick: snapshot.musher_nick,
+            participants: Rc::new(snapshot.participants),
+            ..Self::default()
+        };
         for entry in snapshot.terrain {
             let id = entry
                 .channel
@@ -119,6 +144,39 @@ impl SledteamSession {
             *session.initial_camp_hint.borrow_mut() = Some(channel);
         }
         Ok(session)
+    }
+
+    pub(crate) fn musher_nick(&self) -> &str {
+        &self.musher_nick
+    }
+
+    pub(crate) fn participants(&self) -> &BTreeMap<String, String> {
+        &self.participants
+    }
+
+    /// Exact nicknames take precedence. Labels are useful only when unique.
+    pub(crate) fn resolve_participant(&self, name: &str) -> Result<Option<&str>, String> {
+        if let Some(nick) = self
+            .participants
+            .keys()
+            .find(|nick| nick.eq_ignore_ascii_case(name))
+        {
+            return Ok(Some(nick));
+        }
+        let matches = self
+            .participants
+            .iter()
+            .filter(|(_, label)| label.eq_ignore_ascii_case(name))
+            .map(|(nick, _)| nick.as_str())
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [nick] => Ok(Some(nick)),
+            _ => Err(format!(
+                "Ambiguous participant {name:?}. Use a canonical nickname: {}",
+                matches.join(", ")
+            )),
+        }
     }
 
     // Shared by UI clones; consuming the launch intent survives connection replacement.
@@ -168,6 +226,9 @@ struct SnapshotWire {
     #[serde(default)]
     initial_camp_hint: Option<String>,
     schema_version: u32,
+    musher_nick: String,
+    #[serde(deserialize_with = "unique_participants")]
+    participants: BTreeMap<String, String>,
     terrain: Vec<TerrainWire>,
 }
 
@@ -177,6 +238,40 @@ struct TerrainWire {
     channel: String,
     kind: TerrainKind,
     label: String,
+}
+
+fn unique_participants<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    struct Participants;
+
+    impl<'de> Visitor<'de> for Participants {
+        type Value = BTreeMap<String, String>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a mapping from canonical nicknames to participant labels")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut participants = BTreeMap::new();
+            while let Some((nick, label)) = map.next_entry::<String, String>()? {
+                match participants.entry(nick) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(label);
+                    }
+                    Entry::Occupied(entry) => {
+                        return Err(A::Error::custom(format!(
+                            "duplicate participant nickname {:?}",
+                            entry.key()
+                        )));
+                    }
+                }
+            }
+            Ok(participants)
+        }
+    }
+
+    deserializer.deserialize_map(Participants)
 }
 
 #[cfg(test)]
@@ -227,7 +322,7 @@ mod tests {
     #[test]
     fn parses_canonical_channels_labels_and_kinds() {
         let session = SledteamSession::parse(
-            r##"{"schema_version":1,"terrain":[{"channel":"#01J00000000000000000000000","kind":"expedition","label":"camp"},{"channel":"#01J00000000000000000000001","kind":"trail","label":"Pack sled"},{"channel":"#01J00000000000000000000002","kind":"span","label":"Find rope"}]}"##,
+            r##"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[{"channel":"#01J00000000000000000000000","kind":"expedition","label":"camp"},{"channel":"#01J00000000000000000000001","kind":"trail","label":"Pack sled"},{"channel":"#01J00000000000000000000002","kind":"span","label":"Find rope"}]}"##,
         )
         .unwrap();
 
@@ -241,7 +336,7 @@ mod tests {
     #[test]
     fn distinct_channels_remain_distinct_with_the_same_label() {
         let session = SledteamSession::parse(
-            r##"{"schema_version":1,"terrain":[{"channel":"#01J00000000000000000000000","kind":"span","label":"build"},{"channel":"#01J00000000000000000000001","kind":"span","label":"build"}]}"##,
+            r##"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[{"channel":"#01J00000000000000000000000","kind":"span","label":"build"},{"channel":"#01J00000000000000000000001","kind":"span","label":"build"}]}"##,
         )
         .unwrap();
         let channels = session.channels();
@@ -254,11 +349,11 @@ mod tests {
     #[test]
     fn rejects_noncanonical_or_duplicate_channels() {
         assert!(SledteamSession::parse(
-            r##"{"schema_version":1,"terrain":[{"channel":"#camp","kind":"expedition","label":"camp"}]}"##
+            r##"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[{"channel":"#camp","kind":"expedition","label":"camp"}]}"##
         )
         .is_err());
         assert!(SledteamSession::parse(
-            r##"{"schema_version":1,"terrain":[{"channel":"#01J00000000000000000000000","kind":"trail","label":"one"},{"channel":"#01J00000000000000000000000","kind":"span","label":"two"}]}"##
+            r##"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[{"channel":"#01J00000000000000000000000","kind":"trail","label":"one"},{"channel":"#01J00000000000000000000000","kind":"span","label":"two"}]}"##
         )
         .is_err());
     }
@@ -266,7 +361,7 @@ mod tests {
     #[test]
     fn runtime_labels_share_the_bootstrap_lookup_and_preserve_fallbacks() {
         let session = SledteamSession::parse(
-            r##"{"schema_version":1,"terrain":[{"channel":"#01J00000000000000000000000","kind":"expedition","label":"camp"}]}"##,
+            r##"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[{"channel":"#01J00000000000000000000000","kind":"expedition","label":"camp"}]}"##,
         )
         .unwrap();
         let runtime_view = session.clone();
@@ -285,5 +380,32 @@ mod tests {
         assert_eq!(session.display_channel(&wheel), "wheel");
         assert_eq!(session.display_channel(&unknown), unknown.display());
         assert_eq!(meter.display(), "#01J00000000000000000000001");
+    }
+    #[test]
+    fn validates_participant_keys_labels_and_the_musher_binding() {
+        let valid = r#"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"Operator"},"terrain":[]}"#;
+        assert!(SledteamSession::parse(valid).is_ok());
+        for (descriptor, diagnostic) in [
+            (
+                valid.replace("000A0\":\"Operator", "000a0\":\"Operator"),
+                "nickname is not canonical",
+            ),
+            (valid.replace("Operator", "  "), "has a blank label"),
+            (valid.replacen("000A0", "000A1", 1), "musher_nick must name"),
+            (
+                valid.replace(
+                    "\"Operator\"",
+                    "\"Operator\",\"role-01J000000000000000000000A0\":\"other\"",
+                ),
+                "duplicate participant nickname",
+            ),
+            (
+                valid.replace("\"terrain\"", "\"unexpected\""),
+                "unknown field",
+            ),
+        ] {
+            let error = SledteamSession::parse(&descriptor).unwrap_err();
+            assert!(error.contains(diagnostic), "{error}");
+        }
     }
 }

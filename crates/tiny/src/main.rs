@@ -93,12 +93,22 @@ fn main() {
                     log_dir,
                 } = config;
 
-                if let Some(endpoint) = sledteam_vocal {
-                    for server in &mut servers {
-                        server.addr.clone_from(&endpoint.host);
-                        server.port = endpoint.port;
+                let managed = match (sledteam_vocal, sledteam_session) {
+                    (Some(endpoint), Some(session)) => {
+                        if let Err(error) =
+                            configure_managed_server(&mut servers, &defaults, &endpoint)
+                        {
+                            eprintln!("{error}");
+                            exit(1);
+                        }
+                        Some((endpoint.host, session))
                     }
-                }
+                    (None, None) => None,
+                    _ => {
+                        eprintln!("Sledteam requires both --sledteam-vocal and --sledteam-session");
+                        exit(1);
+                    }
+                };
 
                 let servers = if !server_args.is_empty() {
                     // Connect only to servers that match at least one of the given patterns
@@ -109,10 +119,56 @@ fn main() {
                 } else {
                     servers
                 };
-                run(servers, defaults, config_path, log_dir, sledteam_session)
+                run(servers, defaults, config_path, log_dir, managed)
             }
         }
     }
+}
+
+fn configure_managed_server(
+    servers: &mut Vec<config::Server<String>>,
+    defaults: &config::Defaults,
+    endpoint: &cli::VocalEndpoint,
+) -> Result<(), String> {
+    let index = servers
+        .iter()
+        .position(|server| server.alias.as_deref() == Some("Sledteam"))
+        .or_else(|| {
+            servers
+                .iter()
+                .position(|server| server.addr == endpoint.host && server.port == endpoint.port)
+        });
+    if servers.iter().enumerate().any(|(i, server)| {
+        Some(i) != index
+            && (server.addr == endpoint.host || server.alias.as_deref() == Some("Sledteam"))
+    }) {
+        return Err(format!(
+            "Tiny has conflicting server entries for the managed Vocal host {}",
+            endpoint.host
+        ));
+    }
+    if let Some(index) = index {
+        let server = &mut servers[index];
+        server.addr.clone_from(&endpoint.host);
+        server.port = endpoint.port;
+        server.autoconnect = true;
+    } else {
+        servers.push(config::Server {
+            addr: endpoint.host.clone(),
+            alias: Some("Sledteam".into()),
+            port: endpoint.port,
+            tls: false,
+            pass: None,
+            autoconnect: true,
+            user: None,
+            realname: defaults.realname.clone(),
+            nicks: defaults.nicks.clone(),
+            join: Vec::new(),
+            nickserv_ident: None,
+            sasl_auth: None,
+        });
+    }
+    Ok(())
 }
 
 const DEBUG_LOG_FILE: &str = "tiny_debug_logs.txt";
@@ -122,7 +178,7 @@ fn run(
     defaults: config::Defaults,
     config_path: PathBuf,
     log_dir: Option<PathBuf>,
-    sledteam_session: Option<sledteam_session::SledteamSession>,
+    managed: Option<(String, sledteam_session::SledteamSession)>,
 ) {
     let debug_log_file = match log_dir.as_ref() {
         Some(log_dir) => {
@@ -177,7 +233,17 @@ fn run(
                 }
             });
 
-        let tui = UI::new(tui, logger, sledteam_session.clone().unwrap_or_default());
+        let mut tui = UI::new(
+            tui,
+            logger,
+            managed
+                .as_ref()
+                .map(|(_, session)| session.clone())
+                .unwrap_or_default(),
+        );
+        if let Some((serv, _)) = &managed {
+            tui.bind_managed_server(serv);
+        }
 
         let mut clients: Vec<Client> = Vec::with_capacity(servers.len());
 
@@ -186,6 +252,10 @@ fn run(
                 continue;
             }
 
+            let session = managed
+                .as_ref()
+                .filter(|(serv, _)| serv == &server.addr)
+                .map(|(_, session)| session);
             tui.new_server_tab(&server.addr, server.alias);
 
             let tls = server.tls;
@@ -207,12 +277,15 @@ fn run(
                 user: server.user,
                 realname: server.realname,
                 nicks: server.nicks,
-                auto_join: session_autojoin(&server.join, sledteam_session.as_ref()),
+                auto_join: session_autojoin(&server.join, session),
                 nickserv_ident: server.nickserv_ident,
                 sasl_auth,
             };
 
-            let (client, rcv_conn_ev) = Client::new(server_info);
+            let (client, rcv_conn_ev) = match session {
+                Some(session) => Client::new_fixed_nick(server_info, session.musher_nick()),
+                None => Client::new(server_info),
+            };
 
             let tui_clone = tui.clone();
             let client_clone = client.clone();
@@ -254,7 +327,7 @@ mod sledteam_launch_tests {
             libtiny_common::ChanName::new("#legacy".to_owned()),
         )];
         let session = sledteam_session::SledteamSession::parse(
-            r##"{"schema_version":1,"terrain":[{"channel":"#01J00000000000000000000000","kind":"expedition","label":"camp"},{"channel":"#01J00000000000000000000001","kind":"trail","label":"Pack sled"}]}"##,
+            r##"{"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[{"channel":"#01J00000000000000000000000","kind":"expedition","label":"camp"},{"channel":"#01J00000000000000000000001","kind":"trail","label":"Pack sled"}]}"##,
         )
         .unwrap();
 

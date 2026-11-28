@@ -81,7 +81,7 @@ fn correlated_label_resolution_preserves_foreground_join_and_ignores_duplicates(
         assert_eq!(client.0.get(), 1);
         assert!(ui.pending_sledserv_origins().is_empty());
         assert_eq!(
-            ui.display_channel(&ChanName::new(format!("#{ID}"))),
+            ui.display_channel(SERV, &ChanName::new(format!("#{ID}"))),
             "wheel"
         );
         conn::handle_conn_ev(

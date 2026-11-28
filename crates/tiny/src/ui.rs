@@ -47,6 +47,7 @@ pub(crate) struct UI {
     pub(crate) joins: crate::joins::JoinIntents,
     intentional_shutdowns: Rc<RefCell<HashSet<String>>>,
     sledteam_session: SledteamSession,
+    managed_server: Option<String>,
 }
 
 impl UI {
@@ -59,11 +60,47 @@ impl UI {
             joins: crate::joins::JoinIntents::default(),
             intentional_shutdowns: Rc::new(RefCell::new(HashSet::new())),
             sledteam_session,
+            managed_server: None,
         }
     }
 
-    pub(crate) fn take_initial_camp_hint(&self, channel: &ChanNameRef) -> bool {
-        self.sledteam_session.take_initial_camp_hint(channel)
+    pub(crate) fn bind_managed_server(&mut self, serv: &str) {
+        self.managed_server = Some(serv.to_owned());
+        self.ui
+            .set_participant_labels(serv, self.sledteam_session.participants());
+    }
+
+    pub(crate) fn is_managed_server(&self, serv: &str) -> bool {
+        self.managed_server.as_deref() == Some(serv)
+    }
+
+    pub(crate) fn participant_name<'a>(&'a self, serv: &str, nick: &'a str) -> &'a str {
+        if self.is_managed_server(serv)
+            && let Some((_, label)) = self
+                .sledteam_session
+                .participants()
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(nick))
+        {
+            return label;
+        }
+        nick
+    }
+
+    pub(crate) fn resolve_participant(
+        &self,
+        serv: &str,
+        name: &str,
+    ) -> Result<Option<&str>, String> {
+        if self.is_managed_server(serv) {
+            self.sledteam_session.resolve_participant(name)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn take_initial_camp_hint(&self, serv: &str, channel: &ChanNameRef) -> bool {
+        self.uses_session(serv) && self.sledteam_session.take_initial_camp_hint(channel)
     }
 
     pub(crate) fn new_server_tab(&self, serv_name: &str, alias: Option<String>) {
@@ -75,11 +112,8 @@ impl UI {
 
     delegate!(close_server_tab(serv: &str,));
     pub(crate) fn new_chan_tab(&self, serv: &str, chan: &ChanNameRef) {
-        self.ui.new_chan_tab_with_alias(
-            serv,
-            chan,
-            Some(self.sledteam_session.display_channel(chan)),
-        );
+        self.ui
+            .new_chan_tab_with_alias(serv, chan, Some(self.display_channel(serv, chan)));
         if let Some(logger) = &self.logger {
             logger.new_chan_tab(serv, chan);
         }
@@ -99,7 +133,7 @@ impl UI {
         is_action: bool,
     ) {
         let channel_label = match target {
-            MsgTarget::Chan { chan, .. } => Some(self.sledteam_session.display_channel(chan)),
+            MsgTarget::Chan { serv, chan } => Some(self.display_channel(serv, chan)),
             _ => None,
         };
         self.ui.add_privmsg_with_channel_label(
@@ -125,7 +159,7 @@ impl UI {
         highlight: bool,
     ) {
         let channel_label = match target {
-            MsgTarget::Chan { chan, .. } => Some(self.sledteam_session.display_channel(chan)),
+            MsgTarget::Chan { serv, chan } => Some(self.display_channel(serv, chan)),
             _ => None,
         };
         self.ui.add_multiline_privmsg_with_channel_label(
@@ -183,13 +217,25 @@ impl UI {
         self.ui.current_tab()
     }
 
-    pub(crate) fn display_channel(&self, channel: &ChanNameRef) -> String {
-        self.sledteam_session.display_channel(channel)
+    fn uses_session(&self, serv: &str) -> bool {
+        self.managed_server
+            .as_deref()
+            .is_none_or(|managed| managed == serv)
     }
 
-    pub(crate) fn set_sledteam_channel_label(&self, ulid: &str, label: String) {
-        self.sledteam_session
-            .set_channel_label(libtiny_common::ChanName::new(format!("#{ulid}")), label);
+    pub(crate) fn display_channel(&self, serv: &str, channel: &ChanNameRef) -> String {
+        if self.uses_session(serv) {
+            self.sledteam_session.display_channel(channel)
+        } else {
+            channel.display().to_owned()
+        }
+    }
+
+    pub(crate) fn set_sledteam_channel_label(&self, serv: &str, ulid: &str, label: String) {
+        if self.uses_session(serv) {
+            self.sledteam_session
+                .set_channel_label(libtiny_common::ChanName::new(format!("#{ulid}")), label);
+        }
     }
 
     pub(crate) fn record_sledserv_request(
@@ -375,7 +421,14 @@ fn send_composition(
             MsgSource::Serv { .. } => {
                 // We don't split raw messages to 512-bytes long chunks.
                 for line in &lines {
-                    client.raw_msg(line);
+                    if ui.is_managed_server(src.serv_name()) && raw_nick_command(line) {
+                        ui.add_client_err_msg(
+                            "The managed Sledteam nickname is fixed",
+                            &MsgTarget::CurrentTab,
+                        );
+                    } else {
+                        client.raw_msg(line);
+                    }
                 }
                 return;
             }
@@ -395,11 +448,38 @@ fn send_composition(
         }
     };
 
+    let mut addressed_lines = None;
+    if matches!(src, MsgSource::Chan { .. })
+        && !is_action
+        && let Some((name, message)) = lines[0].trim_start().split_once(':')
+    {
+        match ui.resolve_participant(src.serv_name(), name) {
+            Ok(Some(nick)) if name != nick => {
+                let mut replacement = lines.clone();
+                let indent = lines[0].len() - lines[0].trim_start().len();
+                replacement[0] = format!("{}{nick}:{message}", &lines[0][..indent]);
+                addressed_lines = Some(replacement);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                ui.add_client_err_msg(&error, &ui_target);
+                if from_composer {
+                    ui.ui.restore_composition(&lines, &ui_target);
+                }
+                return;
+            }
+        }
+    }
+    let wire_lines = addressed_lines.as_deref().unwrap_or(&lines);
+
     let needs_batch = !is_action
         && (lines.len() > 1
-            || client.split_privmsg(msg_target.len(), &lines[0]).next() != Some(lines[0].as_str()));
+            || client
+                .split_privmsg(msg_target.len(), &wire_lines[0])
+                .next()
+                != Some(wire_lines[0].as_str()));
     if needs_batch {
-        match client.try_multiline_privmsg(msg_target, &lines) {
+        match client.try_multiline_privmsg(msg_target, wire_lines) {
             Ok(()) => {
                 ui.add_multiline_privmsg(
                     &client.get_nick(),
@@ -411,7 +491,9 @@ fn send_composition(
                 return;
             }
             Err(error) => {
-                if let Some(reason) = ui.sledteam_session.utterance_rejection(src, error) {
+                if ui.uses_session(src.serv_name())
+                    && let Some(reason) = ui.sledteam_session.utterance_rejection(src, error)
+                {
                     ui.add_client_err_msg(&reason, &ui_target);
                     ui.ui.restore_composition(&lines, &ui_target);
                     return;
@@ -422,7 +504,7 @@ fn send_composition(
 
     let ts = time::now();
     let extra_len = msg_target.len() + if is_action { 9 } else { 0 };
-    for line in &lines {
+    for (line, display) in wire_lines.iter().zip(&lines) {
         // Retain ordinary IRC's historical blank-line and fragmentation fallback.
         let msg = if from_composer && line.is_empty() {
             " "
@@ -431,9 +513,21 @@ fn send_composition(
         };
         for fragment in client.split_privmsg(extra_len, msg) {
             client.privmsg(msg_target, fragment, is_action);
+            if line == display {
+                ui.add_privmsg(
+                    &client.get_nick(),
+                    fragment,
+                    ts,
+                    &ui_target,
+                    false,
+                    is_action,
+                );
+            }
+        }
+        if line != display {
             ui.add_privmsg(
                 &client.get_nick(),
-                fragment,
+                display,
                 ts,
                 &ui_target,
                 false,
@@ -441,6 +535,12 @@ fn send_composition(
             );
         }
     }
+}
+
+fn raw_nick_command(line: &str) -> bool {
+    line.split_ascii_whitespace()
+        .find(|part| !part.starts_with(['@', ':']))
+        .is_some_and(|command| command.eq_ignore_ascii_case("NICK"))
 }
 
 #[cfg(test)]

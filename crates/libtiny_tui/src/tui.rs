@@ -25,6 +25,9 @@ use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget, TabStyle};
 use term_input::{Event, Key};
 use termbox_simple::{CellBuf, Termbox};
 
+#[path = "participant_presentation.rs"]
+mod participant_presentation;
+
 #[derive(Debug)]
 pub(crate) enum TUIRet {
     /// A command was submitted, either directly, or via a key bound to a command.
@@ -95,6 +98,7 @@ pub struct TUI {
     navigation_dialog_visible: bool,
 
     command_completions: &'static [CommandInfo],
+    participant_labels: Option<(String, HashMap<String, String>)>,
 }
 
 pub(crate) enum CmdResult {
@@ -177,6 +181,7 @@ impl TUI {
             tab_configs: TabConfigs::default(),
             navigation_dialog_visible: false,
             command_completions: &[],
+            participant_labels: None,
         };
 
         // Init "mentions" tab. This needs to happen right after creating the TUI to be able to
@@ -524,7 +529,9 @@ impl TUI {
                         self.next_tab();
                     }
                     if let Some(nick) = self.tabs[serv_tab_idx].widget.get_nick() {
-                        self.tabs[tab_idx].widget.set_nick(nick);
+                        let nick = nick.to_owned();
+                        let label = self.display_participant(serv, &nick).to_owned();
+                        self.tabs[tab_idx].widget.set_nick(nick, &label);
                     }
                     Some(tab_idx)
                 }
@@ -547,34 +554,6 @@ impl TUI {
             }
         }
         self.fix_scroll_after_close();
-    }
-
-    /// Returns index of the new tab if a new tab is created.
-    pub(crate) fn new_user_tab(&mut self, serv: &str, nick: &str) -> Option<usize> {
-        match self.find_user_tab_idx(serv, nick) {
-            None => match self.find_last_serv_tab_idx(serv) {
-                None => {
-                    self.new_server_tab(serv, None);
-                    self.new_user_tab(serv, nick)
-                }
-                Some(tab_idx) => {
-                    self.new_tab(
-                        tab_idx + 1,
-                        MsgSource::User {
-                            serv: serv.to_owned(),
-                            nick: nick.to_owned(),
-                        },
-                        None,
-                    );
-                    if let Some(nick) = self.tabs[tab_idx].widget.get_nick() {
-                        self.tabs[tab_idx + 1].widget.set_nick(nick);
-                    }
-                    self.tabs[tab_idx + 1].widget.join(nick, None, false);
-                    Some(tab_idx + 1)
-                }
-            },
-            Some(_) => None,
-        }
     }
 
     pub(crate) fn close_user_tab(&mut self, serv: &str, nick: &str) {
@@ -1214,18 +1193,7 @@ impl TUI {
             }
 
             MsgTarget::User { serv, nick } => {
-                for (tab_idx, tab) in self.tabs.iter().enumerate() {
-                    if let MsgSource::User {
-                        serv: ref serv_,
-                        nick: ref nick_,
-                    } = tab.src
-                        && serv == serv_
-                        && nick == nick_
-                    {
-                        target_idxs.push(tab_idx);
-                        break;
-                    }
-                }
+                target_idxs.extend(self.find_user_tab_idx(serv, nick));
             }
 
             MsgTarget::AllServTabs { serv } => {
@@ -1323,91 +1291,6 @@ impl TUI {
 
     /// privmsg is a message coming from a server or client. Shown with sender's
     /// nick/name and receive time and logged.
-    pub(crate) fn add_privmsg(
-        &mut self,
-        sender: &str,
-        msg: &str,
-        ts: Tm,
-        target: &MsgTarget,
-        highlight: bool,
-        is_action: bool,
-    ) {
-        self.add_privmsg_with_channel_label(sender, msg, ts, target, highlight, is_action, None)
-    }
-
-    pub(crate) fn add_privmsg_with_channel_label(
-        &mut self,
-        sender: &str,
-        msg: &str,
-        ts: Tm,
-        target: &MsgTarget,
-        highlight: bool,
-        is_action: bool,
-        channel_label: Option<&str>,
-    ) {
-        // Embedded newlines belong to this one logical message; separate add_privmsg calls must
-        // remain separate even when their sender and timestamp match.
-        if !is_action && msg.contains('\n') {
-            let lines = msg.split('\n').map(str::to_owned).collect::<Vec<_>>();
-            self.add_multiline_privmsg(sender, &lines, ts, target, highlight);
-            return;
-        }
-
-        let mut notifier = if let Some(serv) = target.serv_name() {
-            self.get_tab_config(serv, target.chan_or_user_name())
-                .notify
-                .unwrap_or_default()
-        } else {
-            Notifier::default()
-        };
-        self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget
-                .add_privmsg(sender, msg, Timestamp::from(ts), highlight, is_action);
-            let nick = tab.widget.get_nick();
-            if let Some(nick_) = nick {
-                notifier.notify_privmsg(sender, msg, target, &nick_, highlight, channel_label);
-            }
-        });
-    }
-
-    pub(crate) fn add_multiline_privmsg(
-        &mut self,
-        sender: &str,
-        lines: &[String],
-        ts: Tm,
-        target: &MsgTarget,
-        highlight: bool,
-    ) {
-        self.add_multiline_privmsg_with_channel_label(sender, lines, ts, target, highlight, None)
-    }
-
-    pub(crate) fn add_multiline_privmsg_with_channel_label(
-        &mut self,
-        sender: &str,
-        lines: &[String],
-        ts: Tm,
-        target: &MsgTarget,
-        highlight: bool,
-        channel_label: Option<&str>,
-    ) {
-        let mut notifier = if let Some(serv) = target.serv_name() {
-            self.get_tab_config(serv, target.chan_or_user_name())
-                .notify
-                .unwrap_or_default()
-        } else {
-            Notifier::default()
-        };
-        self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget
-                .add_multiline_privmsg(sender, lines, Timestamp::from(ts), highlight);
-            if let Some(nick) = tab.widget.get_nick() {
-                for line in lines {
-                    notifier.notify_privmsg(sender, line, target, &nick, highlight, channel_label);
-                }
-            }
-        });
-    }
-
     /// A message without any explicit sender info. Useful for e.g. in server
     /// and debug log tabs. Timestamped and logged.
     pub fn add_msg(&mut self, msg: &str, ts: Tm, target: &MsgTarget) {
@@ -1438,75 +1321,13 @@ impl TUI {
         });
     }
 
-    pub(crate) fn add_nick(&mut self, nick: &str, ts: Option<Tm>, target: &MsgTarget) {
-        let ignore = self
-            .get_tab_config(
-                target.serv_name().unwrap_or_default(),
-                target.chan_or_user_name(),
-            )
-            .ignore
-            .unwrap_or_default();
-
-        self.apply_to_target(target, false, &mut |tab: &mut Tab, _| {
-            tab.widget.join(nick, ts.map(Timestamp::from), ignore);
-        });
-    }
-
-    pub(crate) fn remove_nick(&mut self, nick: &str, ts: Option<Tm>, target: &MsgTarget) {
-        let ignore = self
-            .get_tab_config(
-                target.serv_name().unwrap_or_default(),
-                target.chan_or_user_name(),
-            )
-            .ignore
-            .unwrap_or_default();
-
-        self.apply_to_target(target, false, &mut |tab: &mut Tab, _| {
-            tab.widget.part(nick, ts.map(Timestamp::from), ignore);
-        });
-    }
-
-    pub(crate) fn rename_nick(
-        &mut self,
-        old_nick: &str,
-        new_nick: &str,
-        ts: Tm,
-        target: &MsgTarget,
-    ) {
-        self.apply_to_target(target, false, &mut |tab: &mut Tab, _| {
-            tab.widget.nick(old_nick, new_nick, Timestamp::from(ts));
-            // TODO: Does this actually rename the tab?
-            tab.update_source(&|src: &mut MsgSource| {
-                if let MsgSource::User { ref mut nick, .. } = *src {
-                    nick.clear();
-                    nick.push_str(new_nick);
-                }
-            });
-        });
-    }
-
-    pub(crate) fn set_nick(&mut self, serv: &str, new_nick: &str) {
-        let target = MsgTarget::AllServTabs { serv };
-        self.apply_to_target(&target, false, &mut |tab: &mut Tab, _| {
-            tab.widget.set_nick(new_nick.to_owned())
-        });
-    }
-
     pub(crate) fn clear(&mut self, target: &MsgTarget) {
         self.apply_to_target(target, false, &mut |tab: &mut Tab, _| tab.widget.clear());
     }
 
     // TODO: Maybe remove this and add a `create: bool` field to MsgTarget::User
     pub(crate) fn user_tab_exists(&self, serv_: &str, nick_: &str) -> bool {
-        for tab in &self.tabs {
-            if let MsgSource::User { ref serv, ref nick } = tab.src
-                && serv_ == serv
-                && nick_ == nick
-            {
-                return true;
-            }
-        }
-        false
+        self.find_user_tab_idx(serv_, nick_).is_some()
     }
 
     #[cfg(test)]
@@ -1574,7 +1395,7 @@ impl TUI {
         for (tab_idx, tab) in self.tabs.iter().enumerate() {
             if let MsgSource::User { ref serv, ref nick } = tab.src
                 && serv_ == serv
-                && nick_ == nick
+                && self.tab_nick_eq(serv, nick_, nick)
             {
                 return Some(tab_idx);
             }

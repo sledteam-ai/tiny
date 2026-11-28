@@ -25,6 +25,7 @@ pub(crate) struct MessagingUI {
 
     /// The single-line command and message field.
     input_field: InputArea,
+    own_nick: Option<String>,
 
     /// The transient auxiliary input pane. `None` means normal Tiny input mode.
     composer: Option<Composer>,
@@ -111,6 +112,7 @@ impl MessagingUI {
         MessagingUI {
             msg_area: MsgArea::new(width, height - input_height, scrollback, msg_layout),
             input_field,
+            own_nick: None,
             composer: None,
             command_activity: None,
             command_infos: &[],
@@ -123,17 +125,18 @@ impl MessagingUI {
         }
     }
 
-    pub(crate) fn set_nick(&mut self, nick: String) {
+    pub(crate) fn set_nick(&mut self, nick: String, label: &str) {
         let nick_color = self.get_nick_color(&nick);
-        self.input_field.set_nick(nick, nick_color);
+        self.own_nick = Some(nick);
+        self.input_field.set_nick(label.to_owned(), nick_color);
         // update text field size
         let w = self.width;
         let h = self.height;
         self.resize(w, h);
     }
 
-    pub(crate) fn get_nick(&self) -> Option<String> {
-        self.input_field.get_nick()
+    pub(crate) fn get_nick(&self) -> Option<&str> {
+        self.own_nick.as_deref()
     }
 
     #[cfg(test)]
@@ -553,6 +556,7 @@ impl MessagingUI {
     pub(crate) fn add_privmsg(
         &mut self,
         sender: &str,
+        label: &str,
         msg: &str,
         ts: Timestamp,
         highlight: bool,
@@ -575,11 +579,11 @@ impl MessagingUI {
             self.msg_area.add_text(&formatted_action, SegStyle::UserMsg);
             // separator between nick and msg
             self.msg_area.add_text("  ", SegStyle::Faded);
-            self.msg_area.add_text(sender, nick_col_style);
+            self.msg_area.add_text(label, nick_col_style);
             // a space replacing the usual ':'
             self.msg_area.add_text(" ", SegStyle::UserMsg);
         } else {
-            let formatted_nick = self.format_nick(sender);
+            let formatted_nick = self.format_nick(label);
             self.msg_area.add_text(&formatted_nick, nick_col_style);
             // separator between nick and msg
             self.msg_area.add_text(": ", SegStyle::Faded);
@@ -599,6 +603,7 @@ impl MessagingUI {
     pub(crate) fn add_multiline_privmsg(
         &mut self,
         sender: &str,
+        label: &str,
         lines: &[String],
         ts: Timestamp,
         highlight: bool,
@@ -607,7 +612,7 @@ impl MessagingUI {
         self.add_timestamp(ts);
 
         let nick_color = self.get_nick_color(sender);
-        let formatted_nick = self.format_nick(sender);
+        let formatted_nick = self.format_nick(label);
         self.msg_area
             .add_text(&formatted_nick, SegStyle::NickColor(nick_color));
         self.msg_area.add_text(":", SegStyle::Faded);
@@ -673,39 +678,46 @@ impl MessagingUI {
         self.nicks.clear();
     }
 
-    pub(crate) fn join(&mut self, nick: &str, ts: Option<Timestamp>, ignore: bool) {
+    pub(crate) fn join(&mut self, nick: &str, label: &str, ts: Option<Timestamp>, ignore: bool) {
         self.nicks.insert(nick);
 
         if !ignore && let Some(ts) = ts {
             let line_idx = self.get_activity_line_idx(ts);
             self.msg_area.modify_line(line_idx, |line| {
                 line.add_char('+', SegStyle::Join);
-                line.add_text(nick, SegStyle::Faded);
+                line.add_text(label, SegStyle::Faded);
             });
         }
     }
 
-    pub(crate) fn part(&mut self, nick: &str, ts: Option<Timestamp>, ignore: bool) {
+    pub(crate) fn part(&mut self, nick: &str, label: &str, ts: Option<Timestamp>, ignore: bool) {
         self.nicks.remove(nick);
 
         if !ignore && let Some(ts) = ts {
             let line_idx = self.get_activity_line_idx(ts);
             self.msg_area.modify_line(line_idx, |line| {
                 line.add_char('-', SegStyle::Part);
-                line.add_text(nick, SegStyle::Faded);
+                line.add_text(label, SegStyle::Faded);
             });
         }
     }
 
-    pub(crate) fn nick(&mut self, old_nick: &str, new_nick: &str, ts: Timestamp) {
+    pub(crate) fn nick(
+        &mut self,
+        old_nick: &str,
+        new_nick: &str,
+        old_label: &str,
+        new_label: &str,
+        ts: Timestamp,
+    ) {
         self.nicks.remove(old_nick);
         self.nicks.insert(new_nick);
 
         let line_idx = self.get_activity_line_idx(ts);
         self.msg_area.modify_line(line_idx, |line| {
-            line.add_text(old_nick, SegStyle::Faded);
+            line.add_text(old_label, SegStyle::Faded);
             line.add_char('>', SegStyle::Nick);
-            line.add_text(new_nick, SegStyle::Faded);
+            line.add_text(new_label, SegStyle::Faded);
         });
     }
 

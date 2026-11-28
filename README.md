@@ -175,22 +175,20 @@ Ordinary IRC sessions retain separate-PRIVMSG fallback when a batch cannot be se
 
 ### Sledteam launch sessions
 
-The Sledteam fork also accepts `--sledteam-session <JSON>`. Sled supplies this
-argument at launch with a snapshot of the current Expedition, Trail, and Spans.
-The snapshot's channel fields are canonical IRC identities in `#<ULID>` form;
-Tiny uses those unchanged for autojoin, routing, outgoing messages, and logs.
-Its labels are presentation-only: the Expedition appears as `camp`, and Trail
-and Span tabs use their supplied names. Friendly labels also apply to
-`/switch`, Mentions entries, and desktop notification summaries.
+Sled starts Tiny with `--sledteam-session <JSON>` and `--sledteam-vocal <HOST:PORT>`.
+The session supplies canonical channels and their labels, the musher's nickname,
+and participant labels for this Vocal connection. Tiny registers that nickname
+without fallback. The musher's label is their configured username.
 
-The snapshot is not a live state feed. Tiny does not refresh memberships or
-labels after launch, and Sled has no ongoing posture role in this tranche.
+Launch channels use `#<ULID>` for routing. The Expedition appears as `camp`,
+and Trail and Span tabs show their supplied names. Conversation and queries
+show participant labels. Use `/msg` or a channel addressing prefix with a unique
+label. Use `/names` to inspect canonical nicknames when labels are shared.
+Nickname completion inserts the transport nickname.
 
-For conversational terrain identified by the launch snapshot or SledServ channel
-resolution, Tiny rejects compositions that need a batch when multiline is
-unavailable or its negotiated limits cannot accommodate the composition. Nothing
-is sent or echoed as successful. The diagnostic explains the failure, and the
-text is restored to that tab's composer for editing or retry with `C-s`.
+For conversational terrain and managed direct messages, Tiny restores a
+composition to the composer when the negotiated multiline capability or limits
+cannot carry it intact. Use `C-s` to retry after editing.
 
 ## Key bindings
 

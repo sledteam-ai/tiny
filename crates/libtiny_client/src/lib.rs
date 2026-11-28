@@ -151,7 +151,17 @@ impl Client {
     /// Create a new client. Spawns two `tokio` tasks on the given `runtime`. If not given, tasks
     /// are created on the default executor using `tokio::spawn`.
     pub fn new(server_info: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
-        connect(server_info)
+        connect(server_info, false)
+    }
+
+    /// Register one required nickname on every connection. Retry registration
+    /// on collision without attempting other nicknames.
+    pub fn new_fixed_nick(
+        mut server_info: ServerInfo,
+        nick: &str,
+    ) -> (Client, mpsc::Receiver<Event>) {
+        server_info.nicks = vec![nick.to_owned()];
+        connect(server_info, true)
     }
 
     /// Reconnect to the server, possibly using a new port.
@@ -289,7 +299,7 @@ enum Cmd {
     Quit(Option<String>),
 }
 
-fn connect(server_info: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
+fn connect(server_info: ServerInfo, fixed_nick: bool) -> (Client, mpsc::Receiver<Event>) {
     let serv_name = server_info.addr.clone();
 
     //
@@ -309,7 +319,7 @@ fn connect(server_info: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
     let irc_state = State::new(server_info.clone());
     let irc_state_clone = irc_state.clone();
 
-    let task = main_loop(server_info, irc_state_clone, snd_ev, rcv_cmd);
+    let task = main_loop(server_info, irc_state_clone, snd_ev, rcv_cmd, fixed_nick);
     tokio::task::spawn_local(task);
 
     (
@@ -322,11 +332,33 @@ fn connect(server_info: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
     )
 }
 
+fn fixed_registration_error(msg: &wire::Msg, nick: &str) -> Option<std::io::Error> {
+    match &msg.cmd {
+        wire::Cmd::Reply {
+            num: 432 | 433 | 436 | 437,
+            ..
+        } => Some(std::io::Error::other(format!(
+            "Required nickname {nick} was rejected. Retrying with the same nickname."
+        ))),
+        wire::Cmd::Reply { num: 1, params }
+            if !params
+                .first()
+                .is_some_and(|accepted| accepted.eq_ignore_ascii_case(nick)) =>
+        {
+            Some(std::io::Error::other(format!(
+                "Server did not register the required nickname {nick}."
+            )))
+        }
+        _ => None,
+    }
+}
+
 async fn main_loop(
     server_info: ServerInfo,
     irc_state: State,
     mut snd_ev: mpsc::Sender<Event>,
     rcv_cmd: mpsc::Receiver<Cmd>,
+    fixed_nick: bool,
 ) {
     let mut rcv_cmd = ReceiverStream::new(rcv_cmd).fuse();
 
@@ -536,6 +568,14 @@ async fn main_loop(
                                             multiline::Output::Multiline(msg) => (msg, true),
                                             multiline::Output::Pending => continue,
                                         };
+                                        if fixed_nick && !irc_state.is_nick_accepted()
+                                            && let Some(error) = fixed_registration_error(&msg, &server_info.nicks[0])
+                                        {
+                                            snd_ev.send(Event::IoErr(error)).await.unwrap();
+                                            snd_ev.send(Event::Disconnected).await.unwrap();
+                                            wait = true;
+                                            continue 'connect;
+                                        }
                                         irc_state.update(&mut msg, &mut snd_ev, &mut snd_msg);
                                         let event = if is_multiline {
                                             Event::MultilineMsg(msg)

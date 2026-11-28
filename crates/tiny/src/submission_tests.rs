@@ -8,6 +8,11 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 const CHANNEL: &str = "#01J00000000000000000000000";
+const MUSHER: &str = "role-01J000000000000000000000A0";
+const MUSHBOT: &str = "role-01J000000000000000000000A1";
+const WHEEL_A: &str = "role-01J000000000000000000000A2";
+const WHEEL_B: &str = "role-01J000000000000000000000A3";
+const USERNAME: &str = "Operator";
 const SERV: &str = "127.0.0.1";
 const WIDTH: u16 = 120;
 const HEIGHT: u16 = 100;
@@ -36,6 +41,7 @@ impl Fixture {
     async fn new(limits: Option<(usize, usize)>, sledteam: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let nick = if sledteam { MUSHER } else { "musher" };
         let (sent, wire) = mpsc::channel(128);
         let (ready, registered) = oneshot::channel();
         tokio::task::spawn_local(async move {
@@ -59,7 +65,7 @@ impl Fixture {
                         .unwrap();
                 } else if line == "CAP END" {
                     write
-                        .write_all(b":test 001 musher :Welcome\r\n")
+                        .write_all(format!(":test 001 {nick} :Welcome\r\n").as_bytes())
                         .await
                         .unwrap();
                     ready.take().unwrap().send(()).unwrap();
@@ -78,15 +84,15 @@ impl Fixture {
                     // Echo explicit batches back through Tiny's existing receive reassembler.
                     let echo = if line.starts_with('@') {
                         let (tags, command) = line.split_once(' ').unwrap();
-                        format!("{tags} :musher!u@h {command}\r\n")
+                        format!("{tags} :{nick}!u@h {command}\r\n")
                     } else {
-                        format!(":musher!u@h {line}\r\n")
+                        format!(":{nick}!u@h {line}\r\n")
                     };
                     write.write_all(echo.as_bytes()).await.unwrap();
                 }
             }
         });
-        let (client, events) = Client::new(ServerInfo {
+        let server = ServerInfo {
             addr: SERV.into(),
             port,
             tls: false,
@@ -97,19 +103,30 @@ impl Fixture {
             auto_join: Vec::new(),
             nickserv_ident: None,
             sasl_auth: None,
-        });
+        };
+        let (client, events) = if sledteam {
+            Client::new_fixed_nick(server, MUSHER)
+        } else {
+            Client::new(server)
+        };
         registered.await.unwrap();
         let (input, rcv_input) = mpsc::channel(10);
         let (tui, submissions) =
             TUI::run_test(WIDTH, HEIGHT, ReceiverStream::new(rcv_input).map(Ok));
         let session = if sledteam {
-            SledteamSession::parse(&format!(
-                r##"{{"schema_version":1,"terrain":[{{"channel":"{CHANNEL}","kind":"trail","label":"conversation"}}]}}"##
-            )).unwrap()
+            SledteamSession::parse(&serde_json::json!({
+                "schema_version": 2,
+                "musher_nick": MUSHER,
+                "participants": {MUSHER: USERNAME, MUSHBOT: "mushbot", WHEEL_A: "wheeldog", WHEEL_B: "wheeldog"},
+                "terrain": [{"channel": CHANNEL, "kind": "trail", "label": "conversation"}]
+            }).to_string()).unwrap()
         } else {
             SledteamSession::default()
         };
-        let ui = UI::new(tui.clone(), None, session);
+        let mut ui = UI::new(tui.clone(), None, session);
+        if sledteam {
+            ui.bind_managed_server(SERV);
+        }
         ui.new_server_tab(SERV, None);
         let chan = ChanName::new(CHANNEL.into());
         ui.new_chan_tab(SERV, &chan);
@@ -257,7 +274,7 @@ fn submission_selects_transport_and_roundtrips_each_composition_once() {
                 assert_eq!(wire, [format!("PRIVMSG {CHANNEL} :{composition}")]);
             }
             // Wrapped text and composer lines share a single attributed local presentation.
-            assert_eq!(f.screen().matches("musher").count(), index + 1);
+            assert_eq!(f.screen().matches(USERNAME).count(), index + 1);
         }
     });
 }
@@ -269,7 +286,7 @@ fn sledteam_rejects_atomically_and_restores_recoverable_composer() {
             let mut f = Fixture::new(None, true).await;
             f.submit("short", false).await;
             assert_eq!(f.barrier().await, [format!("PRIVMSG {CHANNEL} :short")]);
-            assert_eq!(f.screen().matches("musher").count(), 1);
+            assert_eq!(f.screen().matches(USERNAME).count(), 1);
         }
         for (limits, diagnostic, text, composer) in [
             (
@@ -293,7 +310,7 @@ fn sledteam_rejects_atomically_and_restores_recoverable_composer() {
             let screen = f.screen();
             assert!(screen.contains(diagnostic), "{screen}");
             assert_eq!(
-                screen.matches("musher").count(),
+                screen.matches(USERNAME).count(),
                 0,
                 "unexpected successful echo: {screen}"
             );
@@ -365,5 +382,154 @@ fn ordinary_irc_fallback_and_specialised_paths_remain_available() {
         send_msg(&f.ui, &mut f.clients, &mentions, "ignored".into(), false);
         assert!(f.barrier().await.is_empty());
         assert!(f.screen().contains("You are on the mentions tab"));
+    });
+}
+
+#[test]
+fn managed_conversations_render_labels_and_route_with_canonical_keys() {
+    run(async {
+        let mut f = Fixture::new(Some((16384, 64)), true).await;
+        assert_eq!(f.clients[0].get_nick(), MUSHER);
+        f.submit("mushbot: beep", false).await;
+        assert_eq!(
+            f.barrier().await,
+            [format!("PRIVMSG {CHANNEL} :{MUSHBOT}: beep")]
+        );
+        let mut incoming = format!(
+            ":{MUSHBOT}!u@h PRIVMSG {CHANNEL} :bop\r\n:{WHEEL_A}!u@h PRIVMSG {CHANNEL} :first dog\r\n:{WHEEL_B}!u@h PRIVMSG {CHANNEL} :second dog\r\n:Visitor!u@h PRIVMSG {CHANNEL} :external\r\n"
+        ).into_bytes();
+        while let Some(message) = libtiny_wire::parse_irc_msg(&mut incoming) {
+            crate::conn::handle_conn_ev(&f.ui, &f.clients[0], ClientEvent::Msg(message.unwrap()));
+        }
+        let screen = f.screen();
+        assert!(screen.contains("Operator: mushbot: beep"), "{screen}");
+        assert!(screen.contains("mushbot: bop"), "{screen}");
+        assert!(screen.contains("wheeldog: first dog"), "{screen}");
+        assert!(screen.contains("wheeldog: second dog"), "{screen}");
+        assert!(screen.contains("Visitor: external"), "{screen}");
+        assert!(screen.contains("conversation"), "{screen}");
+        assert!(!screen.contains("role-01J"), "{screen}");
+
+        let mut cmd = |text: &str| {
+            crate::cmd::run_cmd(text, f.source.clone(), &defaults(), &f.ui, &mut f.clients)
+        };
+        cmd("msg mushbot beep");
+        cmd("msg wheeldog yip");
+        cmd(&format!("msg {} first", WHEEL_A.to_ascii_lowercase()));
+        cmd(&format!("msg {WHEEL_B} second"));
+        assert_eq!(
+            f.barrier().await,
+            [
+                format!("PRIVMSG {MUSHBOT} :beep"),
+                format!("PRIVMSG {WHEEL_A} :first"),
+                format!("PRIVMSG {WHEEL_B} :second"),
+            ]
+        );
+        assert!(f.ui.user_tab_exists(SERV, WHEEL_A));
+        assert!(f.ui.user_tab_exists(SERV, WHEEL_B));
+        assert!(!f.ui.user_tab_exists(SERV, "wheeldog"));
+        assert!(f.screen().contains("Ambiguous participant"));
+        f.submit("wheeldog: yip", false).await;
+        assert!(f.barrier().await.is_empty());
+
+        let other = "other.example";
+        f.ui.new_server_tab(other, None);
+        let chan = ChanName::new(CHANNEL.into());
+        f.ui.new_chan_tab(other, &chan);
+        f.ui.focus_chan_tab(other, &chan);
+        f.ui.add_privmsg(
+            MUSHBOT,
+            "unrelated",
+            time::now(),
+            &MsgTarget::Chan {
+                serv: other,
+                chan: &chan,
+            },
+            false,
+            false,
+        );
+        assert_eq!(f.ui.resolve_participant(other, "mushbot").unwrap(), None);
+        let screen = f.screen();
+        assert!(
+            screen.contains(&format!("{MUSHBOT}: unrelated")),
+            "{screen}"
+        );
+        assert!(screen.contains(CHANNEL), "{screen}");
+    });
+}
+
+#[test]
+fn collision_is_reported_and_reconnect_claims_the_same_nick() {
+    run(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = ServerInfo {
+            addr: SERV.into(),
+            port: listener.local_addr().unwrap().port(),
+            tls: false,
+            pass: None,
+            user: None,
+            realname: "Tiny test".into(),
+            nicks: vec!["configured-first".into(), "configured-fallback".into()],
+            auto_join: Vec::new(),
+            nickserv_ident: None,
+            sasl_auth: None,
+        };
+        let (mut client, mut events) = Client::new_fixed_nick(server, MUSHER);
+        let server_task = tokio::task::spawn_local(async move {
+            for attempt in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let (read, mut write) = tokio::io::split(socket);
+                let mut read = BufReader::new(read).lines();
+                assert_eq!(
+                    read.next_line().await.unwrap().as_deref(),
+                    Some("CAP LS 302")
+                );
+                assert_eq!(
+                    read.next_line().await.unwrap().unwrap(),
+                    format!("NICK {MUSHER}")
+                );
+                assert!(
+                    read.next_line()
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .starts_with("USER ")
+                );
+                if attempt == 0 {
+                    write
+                        .write_all(
+                            format!(":test 433 * {MUSHER} :Nickname already in use\r\n").as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        read.next_line().await.unwrap(),
+                        None,
+                        "fallback nickname sent"
+                    );
+                } else {
+                    write
+                        .write_all(format!(":test 001 {MUSHER} :Welcome\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                    assert_eq!(read.next_line().await.unwrap().as_deref(), Some("QUIT"));
+                }
+            }
+        });
+        let mut diagnostic = false;
+        loop {
+            match events.recv().await.unwrap() {
+                ClientEvent::IoErr(error) => diagnostic |= error.to_string().contains(MUSHER),
+                ClientEvent::Disconnected => break,
+                _ => {}
+            }
+        }
+        assert!(diagnostic && !client.is_nick_accepted());
+        client.reconnect(None);
+        while !matches!(events.recv().await.unwrap(), ClientEvent::Connected) {}
+        assert_eq!(client.get_nick(), MUSHER);
+        assert!(client.is_nick_accepted());
+        client.quit(None);
+        server_task.await.unwrap();
     });
 }

@@ -66,7 +66,7 @@ pub(crate) async fn task_with_linger(
         ui.draw();
         // draw/present has flushed the focused camp before starting its reading interval.
         if let Some(channel) = camp {
-            if ui.take_initial_camp_hint(&channel) {
+            if ui.take_initial_camp_hint(client.get_serv_name(), &channel) {
                 arrival = ui
                     .camp_arrival
                     .schedule(&ui, client.get_serv_name(), channel);

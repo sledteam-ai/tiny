@@ -226,7 +226,13 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 wire::MsgTarget::Chan(chan) => {
                     let ui_msg_target = MsgTarget::Chan { serv, chan: &chan };
                     // Highlight the message if it mentions us.
-                    if mentions_user(&msg, &client.get_nick()) {
+                    let our_nick = client.get_nick();
+                    let mentioned = if ui.is_managed_server(serv) {
+                        mentions_user(&msg.to_ascii_lowercase(), &our_nick.to_ascii_lowercase())
+                    } else {
+                        mentions_user(&msg, &our_nick)
+                    };
+                    if mentioned {
                         add_privmsg(
                             ui,
                             sender,
@@ -242,9 +248,9 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                         ui.add_msg(
                             &format!(
                                 "{} in {}:{}: {}",
-                                sender,
+                                ui.participant_name(serv, sender),
                                 serv,
-                                ui.display_channel(&chan),
+                                ui.display_channel(serv, &chan),
                                 msg
                             ),
                             ts,
@@ -628,7 +634,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 let nick = &params[1];
                 let msg = &params[2];
                 ui.add_client_msg(
-                    &format!("{nick} is away: {msg}"),
+                    &format!("{} is away: {msg}", ui.participant_name(serv, nick)),
                     &MsgTarget::User { serv, nick },
                 );
             } else {

@@ -54,14 +54,9 @@ impl Notifier {
         sender: &str,
         msg: &str,
         target: &MsgTarget,
-        our_nick: &str,
         mention: bool,
         channel_label: Option<&str>,
     ) {
-        if our_nick == sender {
-            return;
-        }
-
         let msg = remove_irc_control_chars(msg);
 
         match *target {
@@ -73,12 +68,9 @@ impl Notifier {
                     )
                 }
             }
-            MsgTarget::User {
-                nick: ref nick_sender,
-                ..
-            } => {
+            MsgTarget::User { .. } => {
                 if *self != Notifier::Off {
-                    notify(&format!("{nick_sender} sent a private message"), &msg)
+                    notify(&format!("{sender} sent a private message"), &msg)
                 }
             }
             _ => {}

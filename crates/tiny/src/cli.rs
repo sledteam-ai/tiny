@@ -12,7 +12,7 @@ pub(crate) struct Args {
     /// config file.
     pub(crate) config_path: Option<PathBuf>,
 
-    /// One-launch Sledteam terrain snapshot encoded as JSON.
+    /// One-launch Sledteam channel and participant snapshot encoded as JSON.
     pub(crate) sledteam_session: Option<String>,
 
     /// One-launch Sledteam Vocal endpoint override.
@@ -148,7 +148,7 @@ ARGS:
 
 OPTIONS:
     -c, --config <FILE>           Use this config file
-        --sledteam-session <JSON> Use one launch-time Sledteam terrain snapshot
+        --sledteam-session <JSON> Use a launch-time Sledteam session snapshot
         --sledteam-vocal <HOST:PORT>
                                   Override the Vocal endpoint for this launch
     -h, --help             Print help information

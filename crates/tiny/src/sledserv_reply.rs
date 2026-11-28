@@ -12,7 +12,7 @@ pub(crate) fn apply_reply(
         SledservReply::Displayed => return,
     };
     if crate::sledteam_session::is_canonical_ulid(&ulid) {
-        ui.set_sledteam_channel_label(&ulid, label);
+        ui.set_sledteam_channel_label(serv, &ulid, label);
         if background {
             crate::joins::join_background(client, ui, &ulid);
         } else {

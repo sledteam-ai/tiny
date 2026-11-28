@@ -29,7 +29,7 @@ impl conn::Client for Client {
     }
 }
 fn session(initial: bool) -> SledteamSession {
-    let mut descriptor = serde_json::json!({"schema_version":1,"terrain":[
+    let mut descriptor = serde_json::json!({"schema_version":2,"musher_nick":"role-01J000000000000000000000A0","participants":{"role-01J000000000000000000000A0":"operator"},"terrain":[
         {"channel":CAMP,"kind":"expedition","label":"camp"},
         {"channel":TRAIL,"kind":"trail","label":"Explore"},
         {"channel":SPAN,"kind":"span","label":"Implement"}

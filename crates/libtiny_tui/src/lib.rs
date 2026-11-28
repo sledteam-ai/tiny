@@ -273,6 +273,7 @@ impl TUI {
     delegate!(add_err_msg(msg: &str, ts: Tm, target: &MsgTarget,));
     delegate!(add_client_err_msg(msg: &str, target: &MsgTarget,));
     delegate!(clear_nicks(serv_name: &str,));
+    delegate!(set_participant_labels(serv: &str, labels: &std::collections::BTreeMap<String, String>,));
     delegate!(set_nick(serv_name: &str, new_nick: &str,));
     delegate!(add_privmsg(
         sender: &str,
