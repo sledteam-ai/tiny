@@ -7,7 +7,7 @@ use crate::sledteam_session::SledteamSession;
 use libtiny_client::Client;
 use libtiny_common::{ChanNameRef, MsgSource, MsgTarget, TabStyle};
 use libtiny_logger::Logger;
-use libtiny_tui::TUI;
+use libtiny_tui::{HistoryCursor, HistoryEntry, TUI};
 
 use libtiny_tui::config::TabConfig;
 use time::Tm;
@@ -74,6 +74,10 @@ impl UI {
         self.managed_server.as_deref() == Some(serv)
     }
 
+    pub(crate) fn is_terrain(&self, serv: &str, channel: &ChanNameRef) -> bool {
+        self.is_managed_server(serv) && self.sledteam_session.is_terrain(channel)
+    }
+
     pub(crate) fn participant_name<'a>(&'a self, serv: &str, nick: &'a str) -> &'a str {
         if self.is_managed_server(serv)
             && let Some((_, label)) = self
@@ -103,6 +107,25 @@ impl UI {
         self.uses_session(serv) && self.sledteam_session.take_initial_camp_hint(channel)
     }
 
+    delegate_ui!(subscribe_focus() -> Option<mpsc::UnboundedReceiver<MsgSource>>);
+    delegate_ui!(insert_history(
+        serv: &str,
+        chan: &ChanNameRef,
+        request: u64,
+        cursor: HistoryCursor,
+        entries: Vec<HistoryEntry>,
+    ));
+    delegate_ui!(has_channel_message(serv: &str, chan: &ChanNameRef, id: &str,) -> bool);
+
+    pub(crate) fn request_initial_history(
+        &self,
+        serv: &str,
+        chan: &ChanNameRef,
+        send: impl FnOnce(u64) -> bool,
+    ) {
+        self.ui.request_initial_history(serv, chan, send);
+    }
+
     pub(crate) fn new_server_tab(&self, serv_name: &str, alias: Option<String>) {
         self.ui.new_server_tab(serv_name, alias);
         if let Some(logger) = &self.logger {
@@ -123,6 +146,14 @@ impl UI {
     delegate!(close_user_tab(serv: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));
     delegate!(add_msg(msg: &str, ts: Tm, target: &MsgTarget,));
+    pub(crate) fn add_mention(&self, msg: &str, ts: Tm, target: &MsgTarget, managed_terrain: bool) {
+        if managed_terrain {
+            self.ui.add_msg(msg, ts, target);
+        } else {
+            self.add_msg(msg, ts, target);
+        }
+    }
+
     pub(crate) fn add_privmsg(
         &self,
         sender: &str,
@@ -160,7 +191,7 @@ impl UI {
             channel_label.as_deref(),
             msgid,
         );
-        if let Some(logger) = &self.logger {
+        if let Some(logger) = self.conversation_logger(target) {
             logger.add_privmsg(sender, msg, ts, target, highlight, is_action);
         }
     }
@@ -187,12 +218,19 @@ impl UI {
             channel_label.as_deref(),
             msgid,
         );
-        if let Some(logger) = &self.logger {
+        if let Some(logger) = self.conversation_logger(target) {
             for line in lines {
                 logger.add_privmsg(sender, line, ts, target, highlight, false);
             }
         }
     }
+    fn conversation_logger(&self, target: &MsgTarget) -> Option<&Logger> {
+        if matches!(target, MsgTarget::Chan { serv, chan } if self.is_terrain(serv, chan)) {
+            return None;
+        }
+        self.logger.as_ref()
+    }
+
     delegate!(add_nick(nick: &str, ts: Option<Tm>, target: &MsgTarget,));
     delegate!(remove_nick(nick: &str, ts: Option<Tm>, target: &MsgTarget,));
     delegate!(rename_nick(

@@ -10,7 +10,7 @@ use termbox_simple::{self, Termbox};
 /// screen.
 #[derive(Debug)]
 pub(crate) struct Line {
-    pub(super) msgid: Option<Rc<str>>,
+    pub(super) identity: Option<Rc<MessageIdentity>>,
     /// Line segments.
     segments: Vec<StyledString>,
 
@@ -18,6 +18,21 @@ pub(crate) struct Line {
     current_seg: StyledString,
 
     line_data: LineDataCache,
+}
+
+#[derive(Debug)]
+pub(crate) struct MessageIdentity {
+    pub(super) id: Rc<str>,
+    pub(super) time: time::Timespec,
+}
+
+impl MessageIdentity {
+    pub(crate) fn new(id: &str, timestamp: time::Tm) -> Self {
+        Self {
+            id: id.into(),
+            time: timestamp.to_timespec(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -87,7 +102,7 @@ impl Default for StyledString {
 impl Line {
     pub(crate) fn new() -> Line {
         Line {
-            msgid: None,
+            identity: None,
             segments: vec![],
             current_seg: StyledString::default(),
             line_data: LineDataCache::msg_line(0, None),

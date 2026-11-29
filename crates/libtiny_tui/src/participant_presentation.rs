@@ -123,15 +123,8 @@ impl TUI {
             .display_participant(target.serv_name().unwrap_or_default(), sender)
             .to_owned();
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget.add_privmsg(
-                sender,
-                &label,
-                msg,
-                Timestamp::from(ts),
-                highlight,
-                is_action,
-                msgid,
-            );
+            tab.widget
+                .add_privmsg(sender, &label, msg, ts, highlight, is_action, msgid);
             if tab
                 .widget
                 .get_nick()
@@ -177,14 +170,8 @@ impl TUI {
             .display_participant(target.serv_name().unwrap_or_default(), sender)
             .to_owned();
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget.add_multiline_privmsg(
-                sender,
-                &label,
-                lines,
-                Timestamp::from(ts),
-                highlight,
-                msgid,
-            );
+            tab.widget
+                .add_multiline_privmsg(sender, &label, lines, ts, highlight, msgid);
             if tab
                 .widget
                 .get_nick()

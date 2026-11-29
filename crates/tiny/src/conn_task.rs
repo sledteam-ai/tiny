@@ -25,6 +25,10 @@ pub(crate) async fn task_with_linger(
     let _connection_lifetime =
         crate::sledserv::ConnectionLifetime::begin(&ui, client.get_serv_name());
     let mut rcv_ev = ReceiverStream::new(rcv_ev);
+    let mut focus = ui
+        .is_managed_server(client.get_serv_name())
+        .then(|| ui.subscribe_focus())
+        .flatten();
     let mut arrival: Option<crate::camp_arrival::PendingArrival> = None;
     loop {
         let ev = tokio::select! {
@@ -34,6 +38,19 @@ pub(crate) async fn task_with_linger(
                 Some(ev) => ev,
                 None => return,
             },
+            changed = async {
+                match &mut focus {
+                    Some(focus) => focus.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if !_connection_lifetime.is_current() {
+                    return;
+                }
+                let Some(source) = changed else { return; };
+                crate::history::request_for(&ui, &*client, &source);
+                continue;
+            }
             _ = async {
                 match &arrival {
                     Some(pending) => tokio::time::sleep_until(pending.deadline).await,
@@ -64,6 +81,7 @@ pub(crate) async fn task_with_linger(
             return;
         }
         ui.draw();
+        crate::history::request_focused(&ui, &*client);
         // draw/present has flushed the focused camp before starting its reading interval.
         if let Some(channel) = camp {
             if ui.take_initial_camp_hint(client.get_serv_name(), &channel) {

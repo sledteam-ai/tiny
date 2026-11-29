@@ -1,5 +1,8 @@
 #![allow(clippy::get_first, clippy::zero_prefixed_literal)]
 
+#[path = "capabilities.rs"]
+mod capabilities;
+
 use crate::{Cmd, Event, ServerInfo};
 use crate::{SASLAuth, utils};
 use libtiny_common::{ChanName, ChanNameRef};
@@ -64,6 +67,11 @@ impl State {
 
     pub(crate) fn multiline_limits(&self) -> Option<(usize, usize)> {
         self.inner.borrow().multiline_limits()
+    }
+
+    pub(crate) fn history_ready(&self) -> bool {
+        let state = self.inner.borrow();
+        state.batch_negotiated && state.multiline_negotiated && state.history_caps.ready()
     }
 
     pub(crate) fn echo_message(&self) -> bool {
@@ -158,6 +166,7 @@ struct StateInner {
 
     /// Connection-scoped IRCv3 capability negotiation state.
     cap_ls: Vec<String>,
+    history_caps: capabilities::HistoryCaps,
     advertised_multiline_limits: Option<(usize, usize)>,
     batch_negotiated: bool,
     echo_message: bool,
@@ -263,6 +272,7 @@ impl StateInner {
             usermask: None,
             nick_accepted: false,
             cap_ls: Vec::new(),
+            history_caps: Default::default(),
             advertised_multiline_limits: None,
             batch_negotiated: false,
             echo_message: false,
@@ -285,6 +295,7 @@ impl StateInner {
         self.servername = None;
         self.usermask = None;
         self.cap_ls.clear();
+        self.history_caps = Default::default();
         self.advertised_multiline_limits = None;
         self.batch_negotiated = false;
         self.echo_message = false;
@@ -693,89 +704,7 @@ impl StateInner {
                 subcommand,
                 continuation,
                 params,
-            } => match subcommand.as_ref() {
-                "ACK" => {
-                    for cap in params.iter() {
-                        match cap_name(cap) {
-                            "batch" => self.batch_negotiated = true,
-                            "echo-message" => self.echo_message = !cap.starts_with('-'),
-                            "draft/multiline" => self.multiline_negotiated = true,
-                            _ => {}
-                        }
-                    }
-                    if params.iter().any(|cap| cap_name(cap) == "sasl") {
-                        if let Some(sasl) = &self.server_info.sasl_auth {
-                            let msg = match sasl {
-                                SASLAuth::Plain { .. } => "PLAIN",
-                                SASLAuth::External { .. } => "EXTERNAL",
-                            };
-                            snd_irc_msg.try_send(wire::authenticate(msg)).unwrap();
-                        } else {
-                            warn!("SASL AUTH not set but got SASL ACK");
-                            snd_irc_msg.try_send(wire::cap_end()).unwrap();
-                        }
-                    } else {
-                        snd_irc_msg.try_send(wire::cap_end()).unwrap();
-                    }
-                }
-                "NAK" => {
-                    for cap in params.iter() {
-                        match cap_name(cap) {
-                            "batch" => self.batch_negotiated = false,
-                            "echo-message" => self.echo_message = false,
-                            "draft/multiline" => self.multiline_negotiated = false,
-                            _ => {}
-                        }
-                    }
-                    snd_irc_msg.try_send(wire::cap_end()).unwrap();
-                }
-                "LS" => {
-                    self.cap_ls.extend(params.iter().cloned());
-                    if *continuation {
-                        return;
-                    }
-
-                    self.introduce(snd_irc_msg);
-                    self.advertised_multiline_limits = self
-                        .cap_ls
-                        .iter()
-                        .find_map(|cap| parse_multiline_limits(cap));
-
-                    let has_cap = |name| self.cap_ls.iter().any(|cap| cap_name(cap) == name);
-                    let mut requested = Vec::new();
-                    if has_cap("batch") {
-                        requested.push("batch");
-                    }
-                    if self.advertised_multiline_limits.is_some() {
-                        requested.push("draft/multiline");
-                    }
-                    for cap in ["message-tags", "echo-message"] {
-                        if has_cap(cap) {
-                            requested.push(cap);
-                        }
-                    }
-                    if self.server_info.sasl_auth.is_some() && has_cap("sasl") {
-                        requested.push("sasl");
-                    }
-
-                    if requested.is_empty() {
-                        snd_irc_msg.try_send(wire::cap_end()).unwrap();
-                    } else {
-                        snd_irc_msg.try_send(wire::cap_req(&requested)).unwrap();
-                    }
-                }
-                "DEL" => {
-                    for cap in params.iter() {
-                        match cap_name(cap) {
-                            "batch" => self.batch_negotiated = false,
-                            "echo-message" => self.echo_message = false,
-                            "draft/multiline" => self.multiline_negotiated = false,
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            },
+            } => self.handle_cap(subcommand, *continuation, params, snd_irc_msg),
 
             // https://ircv3.net/specs/extensions/sasl-3.1.html
             AUTHENTICATE { param } => {
@@ -908,28 +837,6 @@ fn parse_server_pfx(pfx: Option<&Pfx>) -> Option<String> {
         Some(Pfx::User { .. }) | None => None,
     }
 }
-
-fn cap_name(cap: &str) -> &str {
-    cap.trim_start_matches(['-', '~', '='])
-        .split_once('=')
-        .map_or(cap.trim_start_matches(['-', '~', '=']), |(name, _)| name)
-}
-
-fn parse_multiline_limits(cap: &str) -> Option<(usize, usize)> {
-    let value = cap.strip_prefix("draft/multiline=")?;
-    let mut max_bytes = None;
-    let mut max_lines = usize::MAX;
-    for token in value.split(',') {
-        if let Some(value) = token.strip_prefix("max-bytes=") {
-            max_bytes = value.parse::<usize>().ok().filter(|limit| *limit > 0);
-        } else if let Some(value) = token.strip_prefix("max-lines=") {
-            max_lines = value.parse::<usize>().ok().filter(|limit| *limit > 0)?;
-        }
-    }
-    Some((max_bytes?, max_lines))
-}
-
-////////////////////////////////////////////////////////////////////////////////
 
 #[cfg(test)]
 mod tests {

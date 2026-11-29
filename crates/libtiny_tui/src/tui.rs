@@ -25,6 +25,10 @@ use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget, TabStyle};
 use term_input::{Event, Key};
 use termbox_simple::{CellBuf, Termbox};
 
+#[path = "history.rs"]
+pub(crate) mod history;
+pub use history::{HistoryCursor, HistoryEntry};
+
 #[path = "participant_presentation.rs"]
 mod participant_presentation;
 
@@ -446,6 +450,7 @@ impl TUI {
                     self.msg_layout,
                 ),
                 src,
+                initial_history: None,
                 style: TabStyle::Normal,
                 hidden: false,
                 switch,

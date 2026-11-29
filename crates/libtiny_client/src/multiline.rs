@@ -20,15 +20,15 @@ pub(crate) struct Reassembler {
 #[derive(Default)]
 struct Batch {
     target: String,
-    msgid: Option<MessageTag>,
+    tags: Vec<MessageTag>,
     message: Option<Msg>,
 }
 
 impl Batch {
-    fn new(target: String, msgid: Option<MessageTag>) -> Self {
+    fn new(target: String, tags: Vec<MessageTag>) -> Self {
         Self {
             target,
-            msgid,
+            tags,
             message: None,
         }
     }
@@ -44,10 +44,8 @@ impl Reassembler {
             } if !reference.is_empty() && batch_type == "draft/multiline" && params.len() == 1 => {
                 // Reusing a reference abandons the incomplete batch rather than joining two
                 // logical messages under malformed framing.
-                self.batches.insert(
-                    reference.clone(),
-                    Batch::new(params[0].clone(), msg.tag("msgid").cloned()),
-                );
+                self.batches
+                    .insert(reference.clone(), Batch::new(params[0].clone(), msg.tags));
                 Output::Pending
             }
             Cmd::BATCH {
@@ -144,7 +142,10 @@ impl Batch {
         });
         match &mut self.message {
             None => {
-                fragment.tags.extend(self.msgid.take());
+                fragment
+                    .tags
+                    .retain(|tag| !self.tags.iter().any(|opener| opener.key == tag.key));
+                fragment.tags.append(&mut self.tags);
                 self.message = Some(fragment);
             }
             Some(message) => {

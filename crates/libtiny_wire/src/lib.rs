@@ -204,6 +204,10 @@ pub struct Msg {
 }
 
 impl Msg {
+    pub fn tag_value(&self, key: &str) -> Option<&str> {
+        self.tag(key)?.value.as_deref()
+    }
+
     pub fn tag(&self, key: &str) -> Option<&MessageTag> {
         self.tags.iter().find(|tag| tag.key == key)
     }
@@ -336,6 +340,14 @@ static CRLF: [u8; 2] = [b'\r', b'\n'];
 /// Try to read an IRC message off a buffer. Drops the message when parsing is successful.
 /// Otherwise the buffer is left unchanged.
 pub fn parse_irc_msg(buf: &mut Vec<u8>) -> Option<Result<Msg, String>> {
+    parse_irc_msg_with_playback(buf, |_| false)
+}
+
+/// Preserve the literal payload of messages in known playback batches.
+pub fn parse_irc_msg_with_playback(
+    buf: &mut Vec<u8>,
+    is_playback: impl FnOnce(&str) -> bool,
+) -> Option<Result<Msg, String>> {
     // Find "\r\n" separator. We can't do this *after* generating the lossy UTF-8, as that may have
     // different size than the original buffer after inserting "REPLACEMENT CHARACTER"s.
     let crlf_idx = buf.windows(2).position(|sub| sub == CRLF)?;
@@ -343,14 +355,14 @@ pub fn parse_irc_msg(buf: &mut Vec<u8>) -> Option<Result<Msg, String>> {
     let msg_owned: String = String::from_utf8_lossy(&buf[0..crlf_idx]).to_string();
     let msg: &str = &msg_owned;
 
-    let ret = parse_one_message(msg);
+    let ret = parse_one_message(msg, is_playback);
     buf.drain(0..crlf_idx + 2);
 
     Some(ret)
 }
 
 // NB. 'msg' does not contain '\r\n' suffix.
-fn parse_one_message(mut msg: &str) -> Result<Msg, String> {
+fn parse_one_message(mut msg: &str, is_playback: impl FnOnce(&str) -> bool) -> Result<Msg, String> {
     let tags = if msg.starts_with('@') {
         let ws_idx = msg
             .find(' ')
@@ -361,6 +373,12 @@ fn parse_one_message(mut msg: &str) -> Result<Msg, String> {
     } else {
         Vec::new()
     };
+
+    let playback = tags
+        .iter()
+        .find(|tag| tag.key == "batch")
+        .and_then(|tag| tag.value.as_deref())
+        .is_some_and(is_playback);
 
     let pfx: Option<Pfx> = {
         if let Some(':') = msg.chars().next() {
@@ -401,7 +419,7 @@ fn parse_one_message(mut msg: &str) -> Result<Msg, String> {
             };
 
             let mut ctcp: Option<CTCP> = None;
-            if !msg.is_empty() && msg.as_bytes()[0] == 0x01 {
+            if !playback && msg.as_bytes().first() == Some(&0x01) {
                 // Drop 0x01
                 msg = &msg[1..];
                 // Parse message type

@@ -1,6 +1,8 @@
 #![allow(clippy::unneeded_field_pattern)]
 #![allow(clippy::cognitive_complexity)]
 
+mod history;
+pub use history::HistoryPage;
 mod multiline;
 mod outbound;
 pub use outbound::MultilineError;
@@ -111,15 +113,21 @@ pub enum Event {
     /// Client couldn't resolve host address. The client stops after sending this event.
     CantResolveAddr,
     /// Nick changed.
-    NickChange { new_nick: String },
+    NickChange {
+        new_nick: String,
+    },
     /// A message from the server
     Msg(wire::Msg),
     /// One logical IRCv3 `draft/multiline` message reconstructed from a completed batch.
     MultilineMsg(wire::Msg),
+    History(HistoryPage),
     /// A wire-protocol error
     WireError(String),
     /// Channel join error message
-    ChannelJoinError { chan: ChanName, msg: String },
+    ChannelJoinError {
+        chan: ChanName,
+        msg: String,
+    },
 }
 
 impl From<StreamError> for Event {
@@ -162,6 +170,14 @@ impl Client {
     ) -> (Client, mpsc::Receiver<Event>) {
         server_info.nicks = vec![nick.to_owned()];
         connect(server_info, true)
+    }
+
+    pub fn request_initial_history(&self, channel: &ChanNameRef, request: u64) -> bool {
+        self.state.history_ready()
+            && self
+                .msg_chan
+                .try_send(Cmd::History(channel.to_owned(), request))
+                .is_ok()
     }
 
     /// Reconnect to the server, possibly using a new port.
@@ -292,6 +308,7 @@ enum Cmd {
     /// Send this IRC message to the server. Note that this needs to be a valid IRC message
     /// (including the trailing "\r\n").
     Msg(String),
+    History(libtiny_common::ChanName, u64),
     /// Reconnect to the server, possibly using a new port.
     Reconnect(Option<u16>),
     /// Close the connection. This sends a QUIT message to the server (with optional "reason") and
@@ -504,6 +521,7 @@ async fn main_loop(
 
         let mut parse_buf: Vec<u8> = Vec::with_capacity(1024);
         let mut multiline = multiline::Reassembler::default();
+        let mut history = history::History::default();
 
         loop {
             let mut read_buf: [u8; 1024] = [0; 1024];
@@ -514,6 +532,13 @@ async fn main_loop(
                         None => {
                             debug!("main loop: command channel terminated from the other end");
                             // That's OK, rcv_cmd will never be ready again
+                        }
+                        Some(Cmd::History(channel, request)) => {
+                            if irc_state.history_ready()
+                                && let Some(command) = history.start(channel, request)
+                            {
+                                let _ = snd_msg.try_send(command);
+                            }
                         }
                         Some(Cmd::Msg(irc_msg)) => {
                             snd_msg.try_send(irc_msg).unwrap();
@@ -555,13 +580,38 @@ async fn main_loop(
                         }
                         Ok(bytes) => {
                             parse_buf.extend_from_slice(&read_buf[0..bytes]);
-                            while let Some(msg) = wire::parse_irc_msg(&mut parse_buf) {
+                            loop {
+                                let before = parse_buf.len();
+                                let mut playback = None;
+                                let Some(msg) = wire::parse_irc_msg_with_playback(
+                                    &mut parse_buf, |reference| {
+                                        if history.is_playback(reference) {
+                                            playback = Some(reference.to_owned());
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                ) else { break };
+                                let bytes = before - parse_buf.len();
                                 match msg {
                                     Err(err) => {
-                                        snd_ev.send(Event::WireError(err)).await.unwrap();
+                                        if let Some(reference) = playback {
+                                            history.invalidate(&reference);
+                                        } else {
+                                            snd_ev.send(Event::WireError(err)).await.unwrap();
+                                        }
                                     }
                                     Ok(msg) => {
                                         pinger.reset();
+                                        let msg = match history.route(msg, bytes) {
+                                            None => continue,
+                                            Some(Event::Msg(msg)) => msg,
+                                            Some(event) => {
+                                                snd_ev.send(event).await.unwrap();
+                                                continue;
+                                            }
+                                        };
                                         if irc_state.is_nickserv_ident_echo(&msg) {
                                             continue;
                                         }
@@ -592,6 +642,7 @@ async fn main_loop(
                         }
                     }
                 }
+                _ = history::wait_for_deadline(history.deadline()).fuse() => history.expire(),
                 ping_ev = rcv_ping_evs.next() => {
                     match ping_ev {
                         None => {
@@ -637,7 +688,7 @@ async fn wait_<S: StreamExt<Item = Cmd> + Unpin>(rcv_cmd: &mut S) -> TaskResult<
                         // Channel closed, return from the main loop
                         return TaskResult::Return;
                     }
-                    Some(Cmd::Msg(_)) => {
+                    Some(Cmd::Msg(_) | Cmd::History(..)) => {
                         continue;
                     }
                     Some(Cmd::Reconnect(mb_port)) => {
@@ -679,7 +730,7 @@ async fn resolve_addr<S: StreamExt<Item = Cmd> + Unpin>(
                         // Channel closed, return from the main loop
                         return TaskResult::Return;
                     }
-                    Some(Cmd::Msg(_)) => {
+                    Some(Cmd::Msg(_) | Cmd::History(..)) => {
                         continue;
                     }
                     Some(Cmd::Reconnect(mb_port)) => {
@@ -737,7 +788,7 @@ async fn try_connect<S: StreamExt<Item = Cmd> + Unpin>(
                         // Channel closed, return from the main loop
                         return TaskResult::Return;
                     }
-                    Some(Cmd::Msg(_)) => {
+                    Some(Cmd::Msg(_) | Cmd::History(..)) => {
                         continue;
                     }
                     Some(Cmd::Reconnect(mb_port)) => {

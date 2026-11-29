@@ -18,6 +18,10 @@ pub(crate) trait Client {
 
     fn join(&self, _chan: &ChanNameRef) {}
 
+    fn request_initial_history(&self, _chan: &ChanNameRef, _request: u64) -> bool {
+        false
+    }
+
     fn sledserv_request_fits(&self, _request: &str) -> bool {
         true
     }
@@ -25,6 +29,10 @@ pub(crate) trait Client {
 }
 
 impl Client for libtiny_client::Client {
+    fn request_initial_history(&self, chan: &ChanNameRef, request: u64) -> bool {
+        self.request_initial_history(chan, request)
+    }
+
     fn sledserv_request_fits(&self, request: &str) -> bool {
         self.split_privmsg(crate::sledserv::NICK.len(), request)
             .next()
@@ -148,6 +156,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
         MultilineMsg(msg) => {
             handle_irc_msg(ui, client, msg, true);
         }
+        History(page) => crate::history::display(ui, client.get_serv_name(), page),
         WireError(err) => {
             ui.add_err_msg(
                 &format!("Wire protocol error: {err}"),
@@ -181,10 +190,11 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             is_notice,
             ctcp,
         } => {
-            let msgid = tags
-                .iter()
-                .find(|tag| tag.key == "msgid")
-                .and_then(|tag| tag.value.as_deref());
+            let tag = |name| {
+                tags.iter()
+                    .find(|tag| tag.key == name)
+                    .and_then(|tag| tag.value.as_deref())
+            };
             crate::irc_chat::show(
                 ui,
                 client,
@@ -194,7 +204,8 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 is_notice,
                 ctcp,
                 is_multiline,
-                msgid,
+                tag("msgid"),
+                tag("time"),
             );
         }
 

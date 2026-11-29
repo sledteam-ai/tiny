@@ -1,6 +1,6 @@
 use std::mem;
 
-use super::{Line, MsgArea, SegStyle};
+use super::{Line, MessageIdentity, MsgArea, SegStyle};
 use crate::line_split::LineType;
 
 impl MsgArea {
@@ -14,15 +14,15 @@ impl MsgArea {
         self.line_buf.add_text(str, style);
     }
 
-    pub(crate) fn set_message_id(&mut self, msgid: Option<std::rc::Rc<str>>) {
-        self.line_buf.msgid = msgid;
+    pub(crate) fn set_message_identity(&mut self, identity: Option<std::rc::Rc<MessageIdentity>>) {
+        self.line_buf.identity = identity;
     }
 
     #[cfg(test)]
     pub(crate) fn message_ids(&self) -> Vec<Option<&str>> {
         self.lines
             .iter()
-            .map(|line| line.msgid.as_deref())
+            .map(|line| line.identity.as_ref().map(|identity| identity.id.as_ref()))
             .collect()
     }
 
@@ -34,7 +34,17 @@ impl MsgArea {
             // Remove oldest line
             if let Some(mut removed) = self.lines.pop_front() {
                 removed_line_height = removed.rendered_height(self.width);
+                if let Some(identity) = removed.identity {
+                    let count = self.message_counts.get_mut(&identity.id).unwrap();
+                    *count -= 1;
+                    if *count == 0 {
+                        self.message_counts.remove(&identity.id);
+                    }
+                }
             }
+        }
+        if let Some(identity) = &self.line_buf.identity {
+            *self.message_counts.entry(identity.id.clone()).or_default() += 1;
         }
         self.lines
             .push_back(mem::replace(&mut self.line_buf, Line::new()));
@@ -49,6 +59,7 @@ impl MsgArea {
 
     pub(crate) fn clear(&mut self) {
         self.lines.clear();
+        self.message_counts.clear();
         self.scroll = 0;
         self.lines_height = Some(0);
     }

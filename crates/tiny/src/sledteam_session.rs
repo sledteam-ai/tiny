@@ -201,6 +201,12 @@ impl SledteamSession {
         self.labels.borrow_mut().insert(channel, label);
     }
 
+    pub(crate) fn is_terrain(&self, channel: &ChanNameRef) -> bool {
+        // The label table is populated by the Terrain snapshot and validated
+        // SledServ join continuations, never by IRC channel names or topics.
+        self.labels.borrow().contains_key(channel)
+    }
+
     pub(crate) fn display_channel(&self, channel: &ChanNameRef) -> String {
         self.labels
             .borrow()

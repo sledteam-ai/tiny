@@ -1,10 +1,14 @@
-use std::collections::VecDeque;
+use std::{
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+};
 
 use super::Line;
 use crate::messaging::{MSG_NICK_SUFFIX_LEN, Timestamp};
 
 pub(crate) struct MsgArea {
     pub(super) lines: VecDeque<Line>,
+    pub(super) message_counts: HashMap<Rc<str>, usize>,
     pub(super) scrollback: usize,
 
     // Rendering related
@@ -50,6 +54,7 @@ impl MsgArea {
     pub(crate) fn new(width: i32, height: i32, scrollback: usize, layout: Layout) -> MsgArea {
         MsgArea {
             lines: VecDeque::with_capacity(512.min(scrollback)),
+            message_counts: HashMap::new(),
             scrollback,
             width,
             height,

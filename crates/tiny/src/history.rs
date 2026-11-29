@@ -1,0 +1,78 @@
+//! Request playback for joined Terrain tabs and decode Vocal's recorded utterances.
+
+use libtiny_client::HistoryPage;
+use libtiny_common::MsgSource;
+use libtiny_tui::{HistoryCursor, HistoryEntry};
+use libtiny_wire::{Cmd, Msg, Pfx};
+
+use crate::{conn::Client, sledteam_session::is_canonical_ulid, ui::UI};
+
+pub(crate) fn request_focused(ui: &UI, client: &dyn Client) {
+    if let Some(source) = ui.current_tab() {
+        request_for(ui, client, &source);
+    }
+}
+
+pub(crate) fn request_for(ui: &UI, client: &dyn Client, source: &MsgSource) {
+    let MsgSource::Chan { serv, chan } = source else {
+        return;
+    };
+    if serv == client.get_serv_name() && ui.is_terrain(serv, chan) && ui.joins.is_joined(serv, chan)
+    {
+        ui.request_initial_history(serv, chan, |request| {
+            client.request_initial_history(chan, request)
+        });
+    }
+}
+
+pub(crate) fn display(ui: &UI, serv: &str, page: HistoryPage) {
+    if !ui.is_terrain(serv, &page.channel) || !ui.joins.is_joined(serv, &page.channel) {
+        return;
+    }
+    let Some(entries) = page
+        .messages
+        .into_iter()
+        .map(decode)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let cursor = HistoryCursor {
+        oldest_id: entries.first().map(|entry| entry.id.clone()),
+        exhausted: page.exhausted,
+    };
+    let mut seen = std::collections::HashSet::with_capacity(entries.len());
+    let entries = entries
+        .into_iter()
+        .filter(|entry| seen.insert(entry.id.clone()))
+        .collect();
+    ui.insert_history(serv, &page.channel, page.request, cursor, entries);
+}
+
+fn decode(message: Msg) -> Option<HistoryEntry> {
+    let id = message
+        .tag_value("msgid")
+        .filter(|id| is_canonical_ulid(id))?
+        .to_owned();
+    let timestamp = server_time(message.tag_value("time")?)?;
+    let recorded_name = message.tag_value("sledteam/role-name").map(str::to_owned);
+    let (Some(Pfx::User { nick, .. } | Pfx::Ambiguous(nick)), Cmd::PRIVMSG { msg: body, .. }) =
+        (message.pfx, message.cmd)
+    else {
+        return None;
+    };
+    Some(HistoryEntry {
+        id,
+        sender: nick,
+        recorded_name,
+        body,
+        timestamp,
+    })
+}
+
+pub(crate) fn server_time(value: &str) -> Option<time::Tm> {
+    let timestamp = time::strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
+        .or_else(|_| time::strptime(value, "%Y-%m-%dT%H:%M:%SZ"))
+        .ok()?;
+    Some(time::at(timestamp.to_timespec()))
+}

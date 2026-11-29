@@ -19,6 +19,7 @@ pub(crate) fn show(
     ctcp: Option<CTCP>,
     is_multiline: bool,
     msgid: Option<&str>,
+    server_time: Option<&str>,
 ) {
     let Some(prefix) = prefix else {
         debug!("PRIVMSG without prefix: {msg:?}");
@@ -61,7 +62,19 @@ pub(crate) fn show(
         return;
     }
 
-    let ts = timestamp(msgid, ui.is_managed_server(serv));
+    if let wire::MsgTarget::Chan(chan) = &target
+        && ui.is_terrain(serv, chan)
+        && let Some(id) = msgid.filter(|id| crate::sledteam_session::is_canonical_ulid(id))
+        && ui.has_channel_message(serv, chan, id)
+    {
+        return;
+    }
+
+    let managed = ui.is_managed_server(serv);
+    let ts = server_time
+        .filter(|_| managed)
+        .and_then(crate::history::server_time)
+        .unwrap_or_else(|| timestamp(msgid, managed));
     let mut text = Cow::Borrowed(msg);
     let (target, sender, highlight, style) = match &target {
         wire::MsgTarget::Chan(chan) => {
@@ -73,7 +86,7 @@ pub(crate) fn show(
                 };
             if mentioned {
                 let mentions = MsgTarget::Server { serv: "mentions" };
-                ui.add_msg(
+                ui.add_mention(
                     &format!(
                         "{} in {}:{}: {}",
                         ui.participant_name(serv, sender),
@@ -83,6 +96,7 @@ pub(crate) fn show(
                     ),
                     ts,
                     &mentions,
+                    ui.is_terrain(serv, chan),
                 );
                 ui.set_tab_style(TabStyle::Highlight, &mentions);
             }

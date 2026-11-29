@@ -32,7 +32,7 @@ use config::TabConfig;
 use libtiny_common::{ChanNameRef, Event, MsgSource, MsgTarget, TabStyle};
 pub use notifier::Notifier;
 use term_input::Input;
-pub use tui::command_infos;
+pub use tui::{HistoryCursor, HistoryEntry, command_infos};
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -362,5 +362,42 @@ impl TUI {
         self.inner
             .upgrade()
             .map(|tui| tui.borrow().current_tab().clone())
+    }
+}
+
+impl TUI {
+    pub fn subscribe_focus(&self) -> Option<mpsc::UnboundedReceiver<MsgSource>> {
+        self.inner
+            .upgrade()
+            .map(|tui| tui.borrow_mut().focus_history.subscribe())
+    }
+
+    pub fn request_initial_history(
+        &self,
+        serv: &str,
+        chan: &ChanNameRef,
+        send: impl FnOnce(u64) -> bool,
+    ) {
+        if let Some(tui) = self.inner.upgrade() {
+            tui.borrow_mut().request_initial_history(serv, chan, send);
+        }
+    }
+
+    delegate!(insert_history(
+        serv: &str,
+        chan: &ChanNameRef,
+        request: u64,
+        cursor: HistoryCursor,
+        entries: Vec<HistoryEntry>,
+    ));
+
+    pub fn history_cursor(&self, serv: &str, chan: &ChanNameRef) -> Option<HistoryCursor> {
+        self.inner.upgrade()?.borrow().history_cursor(serv, chan)
+    }
+
+    pub fn has_channel_message(&self, serv: &str, chan: &ChanNameRef, id: &str) -> bool {
+        self.inner
+            .upgrade()
+            .is_some_and(|tui| tui.borrow().has_channel_message(serv, chan, id))
     }
 }

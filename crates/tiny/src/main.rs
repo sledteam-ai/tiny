@@ -8,6 +8,9 @@ mod config;
 mod conn;
 mod conn_task;
 mod debug_logging;
+mod history;
+#[cfg(test)]
+mod history_tests;
 mod irc_chat;
 mod joins;
 mod sledserv;

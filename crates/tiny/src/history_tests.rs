@@ -1,0 +1,419 @@
+//! A loopback IRC peer drives Tiny's actual connection task and terminal buffer.
+
+use std::path::PathBuf;
+
+use libtiny_client::{Client, ServerInfo};
+use libtiny_common::{ChanName, ChanNameRef, MsgSource};
+use libtiny_logger::Logger;
+use libtiny_tui::{HistoryCursor, TUI, test_utils::buffer_str};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    net::{
+        TcpListener,
+        tcp::{OwnedReadHalf, OwnedWriteHalf},
+    },
+    sync::mpsc,
+    time::{Duration, timeout},
+};
+
+use crate::{conn, joins, sledteam_session::SledteamSession, ui::UI};
+
+const SERV: &str = "127.0.0.1";
+const A: &str = "#01J00000000000000000000001";
+const B: &str = "#01J00000000000000000000002";
+const UNKNOWN: &str = "#01J00000000000000000000003";
+const ME: &str = "role-01J000000000000000000000A0";
+const PEER: &str = "role-01J000000000000000000000A1";
+const FIRST: &str = "01J00000000000000000000011";
+const OVERLAP: &str = "01J00000000000000000000012";
+const MULTILINE: &str = "01J00000000000000000000013";
+const MIDDLE: &str = "01J00000000000000000000015";
+const LAST: &str = "01J00000000000000000000014";
+const WAIT: Duration = Duration::from_secs(3);
+const WIDTH: u16 = 100;
+const HEIGHT: u16 = 18;
+const CAPABILITIES: &str = "batch draft/multiline=max-bytes=16384,max-lines=64 message-tags server-time draft/chathistory echo-message";
+
+struct Fixture {
+    ui: UI,
+    tui: TUI,
+    client: Client,
+    read: Lines<BufReader<OwnedReadHalf>>,
+    write: OwnedWriteHalf,
+    input: mpsc::Sender<term_input::Event>,
+    logs: PathBuf,
+}
+
+impl Fixture {
+    async fn connect(capabilities: &str) -> Self {
+        let listener = TcpListener::bind((SERV, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (input, rcv_input) = mpsc::channel(10);
+        let (tui, _) = TUI::run_test(
+            WIDTH,
+            HEIGHT,
+            tokio_stream::StreamExt::map(
+                tokio_stream::wrappers::ReceiverStream::new(rcv_input),
+                Ok,
+            ),
+        );
+        let session = SledteamSession::parse(
+            &serde_json::json!({
+                "schema_version": 2, "musher_nick": ME,
+                "participants": {ME: "operator", PEER: "current name"},
+                "terrain": [
+                    {"channel": A, "kind": "trail", "label": "Alpha"},
+                    {"channel": B, "kind": "span", "label": "Beta"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let logs = std::env::temp_dir().join(format!("tiny-playback-{}", ulid::Ulid::new()));
+        let logger = Logger::new(logs.clone(), Box::new(|error| panic!("{error}"))).unwrap();
+        logger.new_server_tab("mentions");
+        let mut ui = UI::new(tui.clone(), Some(logger), session);
+        ui.bind_managed_server(SERV);
+        ui.new_server_tab(SERV, None);
+        let (client, events) = Client::new_fixed_nick(
+            ServerInfo {
+                addr: SERV.to_owned(),
+                port,
+                tls: false,
+                pass: None,
+                user: None,
+                realname: "Tiny test".to_owned(),
+                nicks: vec![ME.to_owned()],
+                auto_join: Vec::new(),
+                nickserv_ident: None,
+                sasl_auth: None,
+            },
+            ME,
+        );
+        tokio::task::spawn_local(conn::task(events, ui.clone(), Box::new(client.clone())));
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, write) = stream.into_split();
+        let mut fixture = Self {
+            ui,
+            tui,
+            client,
+            read: BufReader::new(read).lines(),
+            write,
+            input,
+            logs,
+        };
+        fixture.until(|line| line == "CAP LS 302").await;
+        fixture
+            .send(&[format!(":test CAP * LS :{capabilities}")])
+            .await;
+        if !capabilities.is_empty() {
+            let request = fixture.until(|line| line.starts_with("CAP REQ :")).await;
+            let caps = request.strip_prefix("CAP REQ :").unwrap();
+            if capabilities == CAPABILITIES {
+                for required in [
+                    "batch",
+                    "draft/multiline",
+                    "message-tags",
+                    "server-time",
+                    "draft/chathistory",
+                    "echo-message",
+                ] {
+                    assert!(
+                        caps.split_whitespace().any(|cap| cap == required),
+                        "{request}"
+                    );
+                }
+            }
+            fixture.send(&[format!(":test CAP * ACK :{caps}")]).await;
+        }
+        fixture.until(|line| line == "CAP END").await;
+        fixture.send(&[format!(":test 001 {ME} :Welcome")]).await;
+        fixture
+    }
+
+    async fn until(&mut self, predicate: impl Fn(&str) -> bool) -> String {
+        timeout(WAIT, async {
+            loop {
+                let line = self.read.next_line().await.unwrap().unwrap();
+                if predicate(&line) {
+                    return line;
+                }
+            }
+        })
+        .await
+        .expect("expected IRC command")
+    }
+
+    async fn send(&mut self, lines: &[impl AsRef<str>]) {
+        for line in lines {
+            self.write
+                .write_all(format!("{}\r\n", line.as_ref()).as_bytes())
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn join(&mut self, channel: &str) {
+        self.send(&[format!(":{ME}!u@h JOIN {channel}")]).await;
+    }
+
+    async fn expect_history(&mut self, channel: &str) {
+        let request = self.until(|line| line.starts_with("CHATHISTORY ")).await;
+        assert_eq!(request, format!("CHATHISTORY LATEST {channel} * 20"));
+    }
+
+    async fn expect_no_history(&mut self) {
+        self.send(&["PING :barrier"]).await;
+        let next = self
+            .until(|line| line.starts_with("CHATHISTORY ") || line == "PONG barrier")
+            .await;
+        assert_eq!(next, "PONG barrier");
+    }
+
+    fn focus(&self, channel: &str) {
+        self.ui.focus_chan_tab(SERV, ChanNameRef::new(channel));
+        self.ui.draw();
+    }
+
+    fn screen(&self) -> String {
+        buffer_str(&self.tui.get_front_buffer(), WIDTH, HEIGHT)
+    }
+
+    fn cursor(&self, channel: &str) -> Option<HistoryCursor> {
+        self.tui.history_cursor(SERV, ChanNameRef::new(channel))
+    }
+
+    fn log(&self, tab: &str) -> String {
+        let file = if tab == "mentions" {
+            "mentions.txt".to_owned()
+        } else {
+            format!("{SERV}_{}.txt", ChanNameRef::new(tab).normalized())
+        };
+        std::fs::read_to_string(self.logs.join(file)).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.client.quit(None);
+        let _ = std::fs::remove_dir_all(&self.logs);
+    }
+}
+
+fn run(test: impl Future<Output = ()>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new()
+        .block_on(&runtime, async { timeout(WAIT * 3, test).await })
+        .unwrap();
+}
+
+async fn wait_for(predicate: impl Fn() -> bool) {
+    timeout(WAIT, async {
+        while !predicate() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("expected Tiny state");
+}
+
+#[test]
+fn history_playback_routes_to_tabs_and_merges_live_utterances() {
+    run(async {
+        let mut fixture = Fixture::connect(CAPABILITIES).await;
+        fixture.join(A).await;
+        fixture.expect_history(A).await;
+
+        wait_for(|| fixture.client.is_nick_accepted()).await;
+        joins::join_background(&fixture.client, &fixture.ui, &B[1..]);
+        fixture.until(|line| line == format!("JOIN {B}")).await;
+        fixture.join(B).await;
+        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(B))).await;
+        fixture.expect_no_history().await;
+        assert!(
+            matches!(fixture.ui.current_tab(), Some(MsgSource::Chan { chan, .. }) if chan == ChanName::new(A.into()))
+        );
+
+        let live =
+            format!("@msgid={LAST};time=2024-05-10T12:04:00.123Z :live!u@h PRIVMSG {A} :live-tail");
+        fixture.send(&[
+            format!(":test BATCH +a chathistory {A}"),
+            format!("@batch=a;msgid={FIRST};time=2024-05-10T12:01:00.123Z;sledteam/role-name=recorded\\sname :{PEER}!u@h PRIVMSG {A} :same words"),
+            format!("@batch=a;msgid={OVERLAP};time=2024-05-10T12:02:00.456Z;sledteam/role-name=recorded\\sname :{PEER}!u@h PRIVMSG {A} :same words"),
+            format!("@msgid={OVERLAP};time=2024-05-10T12:02:00.456Z :{PEER}!u@h PRIVMSG {A} :same words"),
+            format!("@batch=a;msgid={MULTILINE};time=2024-05-10T12:03:00.789Z :retired!u@h BATCH +m draft/multiline {A}"),
+            format!("@batch=m :retired!u@h PRIVMSG {A} :  wrap"),
+            format!("@msgid={MIDDLE};time=2024-05-10T12:02:30.000Z :live!u@h PRIVMSG {A} :live-middle"),
+            live.clone(),
+            format!("@batch=m;draft/multiline-concat :retired!u@h PRIVMSG {A} :ped  "),
+            format!("@batch=m :retired!u@h PRIVMSG {A} :"),
+            format!("@batch=m :retired!u@h PRIVMSG {A} :{ME} historical mention"),
+            format!("@batch=m :retired!u@h PRIVMSG {A} :"),
+            "@batch=a :test BATCH -m".to_owned(),
+            format!("@batch=a :ghost!u@h JOIN {A}"),
+        ]).await;
+        wait_for(|| fixture.screen().contains("live-tail")).await;
+        assert!(fixture.cursor(A).is_none());
+        assert!(!fixture.screen().contains("historical mention"));
+
+        fixture
+            .input
+            .send(term_input::Event::String("/switch Beta".into()))
+            .await
+            .unwrap();
+        fixture
+            .input
+            .send(term_input::Event::Key(term_input::Key::Char('\r')))
+            .await
+            .unwrap();
+        fixture.expect_history(B).await;
+        fixture.send(&[
+            format!("@draft/chathistory-end :test BATCH +b chathistory {B}"),
+            format!("@batch=b;msgid={FIRST};time=2024-05-10T12:01:00.123Z :external!u@h PRIVMSG {B} :beta-only"),
+            ":test BATCH -a".to_owned(),
+            ":test BATCH -b".to_owned(),
+        ]).await;
+        wait_for(|| fixture.cursor(A).is_some() && fixture.cursor(B).is_some()).await;
+        assert_eq!(
+            fixture.cursor(A),
+            Some(HistoryCursor {
+                oldest_id: Some(FIRST.into()),
+                exhausted: false
+            })
+        );
+        assert_eq!(
+            fixture.cursor(B),
+            Some(HistoryCursor {
+                oldest_id: Some(FIRST.into()),
+                exhausted: true
+            })
+        );
+        let screen = fixture.screen();
+        assert!(
+            screen.contains("beta-only") && !screen.contains("same words"),
+            "{screen}"
+        );
+
+        fixture.focus(A);
+        fixture.send(&[format!("@msgid={MULTILINE};time=2024-05-10T12:03:00.789Z :retired!u@h PRIVMSG {A} :late-duplicate"), live]).await;
+        fixture.expect_no_history().await;
+        let screen = fixture.screen();
+        let first_time = crate::history::server_time("2024-05-10T12:01:00.123Z").unwrap();
+        assert_eq!(first_time.tm_nsec, 123_000_000);
+        let stamp = time::strftime("%H:%M", &first_time).unwrap();
+        assert!(
+            screen.contains(&format!("{stamp} recorded name: same words")),
+            "{screen}"
+        );
+        assert_eq!(
+            screen.matches("recorded name: same words").count(),
+            2,
+            "{screen}"
+        );
+        assert_eq!(screen.matches("live-tail").count(), 1, "{screen}");
+        let historical_mention = format!("{ME} historical mention");
+        let positions = [
+            "same words",
+            "live-middle",
+            "  wrapped  ",
+            &historical_mention,
+            "live-tail",
+        ]
+        .map(|word| screen.find(word).unwrap());
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "{screen}"
+        );
+        let rows: Vec<_> = screen.lines().collect();
+        let wrap = rows
+            .iter()
+            .position(|row| row.starts_with("  wrapped  "))
+            .unwrap();
+        assert!(rows[wrap + 1].trim().is_empty());
+        assert!(rows[wrap + 2].starts_with(&historical_mention));
+        assert!(rows[wrap + 3].trim().is_empty());
+        for absent in ["beta-only", "ghost", "late-duplicate", "current name"] {
+            assert!(!screen.contains(absent), "{screen}");
+        }
+
+        let log = fixture.log(A);
+        assert!(
+            !log.contains("live-tail")
+                && !log.contains("same words")
+                && !log.contains("historical mention")
+        );
+        assert!(!fixture.log("mentions").contains("historical mention"));
+
+        fixture.focus(B);
+        fixture.focus(A);
+        fixture.expect_no_history().await;
+        assert!(fixture.screen().contains("recorded name: same words"));
+    });
+}
+
+#[test]
+fn history_failure_and_incomplete_batches_are_quiet() {
+    run(async {
+        let mut fixture = Fixture::connect(CAPABILITIES).await;
+        fixture.join(UNKNOWN).await;
+        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(UNKNOWN))).await;
+        fixture.expect_no_history().await;
+
+        fixture.join(A).await;
+        fixture.expect_history(A).await;
+        fixture.send(&[
+            format!(":test FAIL CHATHISTORY TEMPORARILY_UNAVAILABLE LATEST {A} :history failed"),
+            format!(":test BATCH +late chathistory {A}"),
+            format!("@batch=late;msgid={FIRST};time=2024-05-10T12:01:00.123Z :old!u@h PRIVMSG {A} :late playback"),
+            ":test BATCH -late".into(),
+            format!(":live!u@h PRIVMSG {A} :conversation continues"),
+        ]).await;
+        wait_for(|| fixture.screen().contains("conversation continues")).await;
+        assert!(fixture.cursor(A).is_none());
+        assert!(!fixture.screen().contains("history failed"));
+        assert!(!fixture.screen().contains("late playback"));
+
+        fixture.join(B).await;
+        fixture.expect_history(B).await;
+        fixture.send(&[
+            format!(":test BATCH +partial chathistory {B}"),
+            format!("@batch=partial;msgid={FIRST};time=2024-05-10T12:01:00.123Z :old!u@h PRIVMSG {B} :discard this page"),
+            format!("@batch=partial;msgid={MULTILINE};time=2024-05-10T12:03:00.789Z :old!u@h BATCH +unfinished draft/multiline {B}"),
+            ":test BATCH -partial".into(),
+            format!("@batch=unfinished :old!u@h PRIVMSG {B} :stray fragment"),
+            "@batch=partial :test BATCH -unfinished".into(),
+            format!(":live!u@h PRIVMSG {B} :live after partial batch"),
+        ]).await;
+        wait_for(|| fixture.screen().contains("live after partial batch")).await;
+        assert!(fixture.cursor(B).is_none());
+        assert!(!fixture.screen().contains("discard this page"));
+        assert!(!fixture.screen().contains("stray fragment"));
+    });
+}
+
+#[test]
+fn history_requires_capabilities_on_managed_and_ordinary_channels() {
+    run(async {
+        let mut fixture = Fixture::connect("").await;
+        fixture.join(A).await;
+        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
+        fixture.expect_no_history().await;
+        fixture.join("#ordinary").await;
+        wait_for(|| {
+            fixture
+                .ui
+                .joins
+                .is_joined(SERV, ChanNameRef::new("#ordinary"))
+        })
+        .await;
+        fixture.expect_no_history().await;
+        fixture
+            .send(&[":someone!u@h PRIVMSG #ordinary :ordinary chat"])
+            .await;
+        wait_for(|| fixture.screen().contains("ordinary chat")).await;
+        assert!(fixture.log("#ordinary").contains("ordinary chat"));
+    });
+}

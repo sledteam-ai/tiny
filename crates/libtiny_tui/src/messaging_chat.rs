@@ -1,0 +1,235 @@
+//! Shared message formatting for live conversation and playback.
+
+use std::rc::Rc;
+
+use super::{Layout, MessagingUI, MsgArea, SegStyle, Timestamp, Tm};
+use crate::{HistoryEntry, msg_area::MessageIdentity};
+
+impl MessagingUI {
+    /// Add a new line with the given timestamp (`ts`) if we're not already showing the timestamp.
+    ///
+    /// In compact layout this adds the indentation for the timestamp column if we're already
+    /// showing the timestamp.
+    pub(super) fn add_timestamp(&mut self, ts: Timestamp) {
+        if let Some(ts_) = self.last_ts {
+            if ts_ != ts {
+                self.msg_area.add_text(&ts.stamp(), SegStyle::Timestamp);
+            } else if self.msg_area.layout().is_aligned() {
+                self.msg_area
+                    .add_text(Timestamp::BLANK, SegStyle::Timestamp);
+            }
+        } else {
+            self.msg_area.add_text(&ts.stamp(), SegStyle::Timestamp);
+        }
+        self.last_ts = Some(ts);
+    }
+
+    pub(crate) fn show_topic(&mut self, topic: &str, ts: Timestamp) {
+        self.add_timestamp(ts);
+
+        self.msg_area.add_text(topic, SegStyle::Topic);
+
+        self.msg_area.flush_line();
+    }
+
+    pub(crate) fn add_client_err_msg(&mut self, msg: &str) {
+        self.msg_area.add_text(msg, SegStyle::ErrMsg);
+        self.msg_area.flush_line();
+    }
+
+    pub(crate) fn add_client_notify_msg(&mut self, msg: &str) {
+        self.msg_area.add_text(msg, SegStyle::Faded);
+        self.msg_area.flush_line();
+    }
+
+    pub(crate) fn add_client_msg(&mut self, msg: &str) {
+        self.msg_area.add_text(msg, SegStyle::UserMsg);
+        self.msg_area.flush_line();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_privmsg(
+        &mut self,
+        sender: &str,
+        label: &str,
+        msg: &str,
+        ts: Tm,
+        highlight: bool,
+        is_action: bool,
+        msgid: Option<&str>,
+    ) {
+        // Some bridges expose nicks only through chat. Keep completion working there.
+        self.nicks.insert(sender);
+        self.add_timestamp(ts.into());
+        let nick_color = self.get_nick_color(sender);
+        let identity = msgid.map(|id| Rc::new(MessageIdentity::new(id, ts)));
+        self.msg_area
+            .write_chat(label, msg, nick_color, highlight, is_action, identity);
+    }
+
+    pub(crate) fn add_multiline_privmsg(
+        &mut self,
+        sender: &str,
+        label: &str,
+        lines: &[String],
+        ts: Tm,
+        highlight: bool,
+        msgid: Option<&str>,
+    ) {
+        self.nicks.insert(sender);
+        self.add_timestamp(ts.into());
+        let nick_color = self.get_nick_color(sender);
+        let identity = msgid.map(|id| Rc::new(MessageIdentity::new(id, ts)));
+        self.msg_area.write_multiline_chat(
+            label,
+            lines.iter().map(String::as_str),
+            nick_color,
+            highlight,
+            identity,
+        );
+    }
+
+    pub(crate) fn add_msg(&mut self, msg: &str, ts: Timestamp) {
+        self.add_timestamp(ts);
+        self.msg_area.add_text(msg, SegStyle::UserMsg);
+        self.msg_area.flush_line();
+    }
+
+    pub(crate) fn add_err_msg(&mut self, msg: &str, ts: Timestamp) {
+        self.add_timestamp(ts);
+        self.msg_area.add_text(msg, SegStyle::ErrMsg);
+        self.msg_area.flush_line();
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.msg_area.clear();
+        self.last_activity_line = None;
+        self.last_ts = None;
+    }
+
+    pub(super) fn get_nick_color(&self, sender: &str) -> usize {
+        // Anything works as long as it's fast
+        let mut hash: usize = 5381;
+        for c in sender.chars() {
+            hash = hash.wrapping_mul(33).wrapping_add(c as usize);
+        }
+        hash
+    }
+}
+
+impl MessagingUI {
+    pub(crate) fn insert_history(&mut self, entries: Vec<HistoryEntry>) {
+        let mut page = self.msg_area.history_staging_area();
+        for entry in entries {
+            let identity = Rc::new(MessageIdentity::new(&entry.id, entry.timestamp));
+            let timestamp = Timestamp::from(entry.timestamp).stamp();
+            let color = self.get_nick_color(&entry.sender);
+            let label = entry.recorded_name.as_deref().unwrap_or(&entry.sender);
+            page.add_text(&timestamp, SegStyle::Timestamp);
+            if entry.body.contains('\n') {
+                page.write_multiline_chat(
+                    label,
+                    entry.body.split('\n'),
+                    color,
+                    false,
+                    Some(identity),
+                );
+            } else {
+                page.write_chat(label, &entry.body, color, false, false, Some(identity));
+            }
+        }
+        let old_tail = self.msg_area.num_lines().checked_sub(1);
+        self.msg_area.merge_history(page);
+        if let Some(activity) = self.last_activity_line.as_mut()
+            && Some(activity.line_idx) == old_tail
+        {
+            // The active activity row is untagged and still at the live tail.
+            activity.line_idx = self.msg_area.num_lines() - 1;
+        } else {
+            self.last_activity_line = None;
+        }
+    }
+
+    pub(crate) fn has_message(&self, id: &str) -> bool {
+        self.msg_area.has_message(id)
+    }
+}
+
+impl MsgArea {
+    fn write_chat(
+        &mut self,
+        label: &str,
+        msg: &str,
+        nick_color: usize,
+        highlight: bool,
+        is_action: bool,
+        identity: Option<Rc<MessageIdentity>>,
+    ) {
+        let nick_col_style = SegStyle::NickColor(nick_color);
+        // actions are /me msgs so they don't show the nick in the nick column, but in the msg
+        if is_action {
+            let formatted_action = format_nick(self.layout(), "**");
+            self.add_text(&formatted_action, SegStyle::UserMsg);
+            // separator between nick and msg
+            self.add_text("  ", SegStyle::Faded);
+            self.add_text(label, nick_col_style);
+            // a space replacing the usual ':'
+            self.add_text(" ", SegStyle::UserMsg);
+        } else {
+            let formatted_nick = format_nick(self.layout(), label);
+            self.add_text(&formatted_nick, nick_col_style);
+            // separator between nick and msg
+            self.add_text(": ", SegStyle::Faded);
+        }
+
+        let msg_style = if highlight {
+            SegStyle::Highlight
+        } else {
+            SegStyle::UserMsg
+        };
+
+        self.add_text(msg, msg_style);
+        self.set_current_line_alignment();
+        self.set_message_identity(identity);
+        self.flush_line();
+    }
+
+    fn write_multiline_chat<'a>(
+        &mut self,
+        label: &str,
+        lines: impl IntoIterator<Item = &'a str>,
+        nick_color: usize,
+        highlight: bool,
+        identity: Option<Rc<MessageIdentity>>,
+    ) {
+        let formatted_nick = format_nick(self.layout(), label);
+        self.add_text(&formatted_nick, SegStyle::NickColor(nick_color));
+        self.add_text(":", SegStyle::Faded);
+        self.set_message_identity(identity.clone());
+        self.flush_line();
+
+        let style = if highlight {
+            SegStyle::Highlight
+        } else {
+            SegStyle::UserMsg
+        };
+        for line in lines {
+            self.add_text(line, style);
+            self.set_message_identity(identity.clone());
+            self.flush_line();
+        }
+    }
+}
+
+fn format_nick(layout: Layout, nick: &str) -> String {
+    if let Layout::Aligned { max_nick_len } = layout {
+        let mut aligned = format!("{nick:>max_nick_len$.max_nick_len$}");
+        if nick.len() > max_nick_len {
+            aligned.pop();
+            aligned.push('…');
+        }
+        aligned
+    } else {
+        nick.to_owned()
+    }
+}
