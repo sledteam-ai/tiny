@@ -28,39 +28,64 @@ impl MsgArea {
 
     pub(crate) fn flush_line(&mut self) -> usize {
         let line_height = self.line_buf.rendered_height(self.width);
-        // Check if we're about to overflow
-        let mut removed_line_height = 0;
-        if self.lines.len() == self.scrollback {
-            // Remove oldest line
-            if let Some(mut removed) = self.lines.pop_front() {
-                removed_line_height = removed.rendered_height(self.width);
-                if let Some(identity) = removed.identity {
-                    let count = self.message_counts.get_mut(&identity.id).unwrap();
-                    *count -= 1;
-                    if *count == 0 {
-                        self.message_counts.remove(&identity.id);
-                    }
-                }
-            }
-        }
+        self.reserve_lines(1);
         if let Some(identity) = &self.line_buf.identity {
             *self.message_counts.entry(identity.id.clone()).or_default() += 1;
         }
         self.lines
             .push_back(mem::replace(&mut self.line_buf, Line::new()));
-        if self.scroll != 0 {
+        if self.scroll != 0 || self.pinned {
             self.scroll += line_height;
         }
         if let Some(ref mut total_height) = self.lines_height {
-            *total_height += line_height - removed_line_height;
+            *total_height += line_height;
         }
         self.lines.len() - 1
+    }
+
+    pub(crate) fn reserve_lines(&mut self, count: usize) {
+        while self.lines.len().saturating_add(count) > self.scrollback && !self.lines.is_empty() {
+            if self.progressive && self.is_anchored() {
+                self.freeze_view();
+                break;
+            }
+            self.drop_oldest();
+        }
+    }
+
+    pub(super) fn drop_oldest(&mut self) {
+        let id = self.lines.front().and_then(|line| line.identity.clone());
+        loop {
+            let mut removed = self.lines.pop_front().unwrap();
+            if let Some(total) = &mut self.lines_height {
+                *total -= removed.rendered_height(self.width);
+            }
+            self.discarded = true;
+            let Some(identity) = &id else { break };
+            let count = self.message_counts.get_mut(&identity.id).unwrap();
+            *count -= 1;
+            if *count == 0 {
+                self.message_counts.remove(&identity.id);
+            }
+            if !self.progressive
+                || self
+                    .lines
+                    .front()
+                    .and_then(|line| line.identity.as_ref())
+                    .is_none_or(|next| next.id != identity.id)
+            {
+                break;
+            }
+        }
     }
 
     pub(crate) fn clear(&mut self) {
         self.lines.clear();
         self.message_counts.clear();
         self.scroll = 0;
+        self.pinned = false;
+        self.reading = None;
+        self.discarded = true;
         self.lines_height = Some(0);
     }
 }

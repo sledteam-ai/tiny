@@ -37,13 +37,23 @@ pub(crate) enum TUIRet {
     /// A command was submitted, either directly, or via a key bound to a command.
     ///
     /// `cmd` won't have an initial '/'.
-    KeyCommand { cmd: String, from: MsgSource },
+    KeyCommand {
+        cmd: String,
+        from: MsgSource,
+    },
 
     /// A message was sent. `msg` will have at least one character.
-    Input { msg: Vec<char>, from: MsgSource },
+    Input {
+        msg: Vec<char>,
+        from: MsgSource,
+    },
 
     /// A multiline message was submitted from the internal composer.
-    Lines { lines: Vec<String>, from: MsgSource },
+    Lines {
+        lines: Vec<String>,
+        from: MsgSource,
+    },
+    OlderHistory(MsgSource),
 }
 
 const LEFT_ARROW: char = '<';
@@ -450,7 +460,7 @@ impl TUI {
                     self.msg_layout,
                 ),
                 src,
-                initial_history: None,
+                history: Default::default(),
                 style: TabStyle::Normal,
                 hidden: false,
                 switch,
@@ -616,7 +626,7 @@ impl TUI {
         }
 
         match self.tabs[self.active_idx].widget.keypressed(&key_action) {
-            WidgetRet::KeyHandled => None,
+            WidgetRet::KeyHandled => self.older_history_input(key_action),
 
             WidgetRet::KeyIgnored => {
                 self.handle_keypress(key_action);

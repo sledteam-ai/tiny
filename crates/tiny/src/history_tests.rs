@@ -49,7 +49,7 @@ impl Fixture {
         let listener = TcpListener::bind((SERV, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (input, rcv_input) = mpsc::channel(10);
-        let (tui, _) = TUI::run_test(
+        let (tui, input_events) = TUI::run_test(
             WIDTH,
             HEIGHT,
             tokio_stream::StreamExt::map(
@@ -91,6 +91,17 @@ impl Fixture {
             ME,
         );
         tokio::task::spawn_local(conn::task(events, ui.clone(), Box::new(client.clone())));
+        tokio::task::spawn_local(crate::ui::task(
+            crate::config::Defaults {
+                nicks: vec![ME.into()],
+                realname: "Tiny test".into(),
+                join: Vec::new(),
+                tls: false,
+            },
+            ui.clone(),
+            vec![client.clone()],
+            input_events,
+        ));
         let (stream, _) = listener.accept().await.unwrap();
         let (read, write) = stream.into_split();
         let mut fixture = Self {
@@ -160,6 +171,18 @@ impl Fixture {
     async fn expect_history(&mut self, channel: &str) {
         let request = self.until(|line| line.starts_with("CHATHISTORY ")).await;
         assert_eq!(request, format!("CHATHISTORY LATEST {channel} * 20"));
+    }
+
+    async fn expect_before(&mut self, channel: &str, id: &str) {
+        let request = self.until(|line| line.starts_with("CHATHISTORY ")).await;
+        assert_eq!(
+            request,
+            format!("CHATHISTORY BEFORE {channel} msgid={id} 20")
+        );
+    }
+
+    async fn scroll(&self, key: term_input::Key) {
+        self.input.send(term_input::Event::Key(key)).await.unwrap();
     }
 
     async fn expect_no_history(&mut self) {
@@ -415,5 +438,110 @@ fn history_requires_capabilities_on_managed_and_ordinary_channels() {
             .await;
         wait_for(|| fixture.screen().contains("ordinary chat")).await;
         assert!(fixture.log("#ordinary").contains("ordinary chat"));
+    });
+}
+
+#[test]
+fn progressive_history_anchors_rows_and_retries_from_the_last_complete_page() {
+    run(async {
+        use term_input::Key;
+        const OLDER: &str = "01J0000000000000000000000A";
+        const FINAL: &str = "01J00000000000000000000009";
+        let mut fixture = Fixture::connect(CAPABILITIES).await;
+        fixture.join(A).await;
+        fixture.expect_history(A).await;
+        let mut seed = vec![format!(":test BATCH +seed chathistory {A}")];
+        for i in 0..16 {
+            let id = if i == 0 {
+                FIRST.to_owned()
+            } else {
+                format!("01J00000000000000000002{i:03}")
+            };
+            seed.push(format!("@batch=seed;msgid={id};time=2024-05-10T12:01:{i:02}Z :old!u@h PRIVMSG {A} :seed-{i:02} {}", "wrapped ".repeat(16)));
+        }
+        seed.push(":test BATCH -seed".into());
+        fixture.send(&seed).await;
+        wait_for(|| fixture.cursor(A).is_some()).await;
+
+        fixture.scroll(Key::Home).await;
+        fixture.expect_before(A, FIRST).await;
+        let pinned = fixture.screen();
+        assert!(pinned.contains("seed-00") && pinned.contains("wrapped"));
+        fixture.scroll(Key::MouseWheelUp).await;
+        fixture.send(&[
+            format!(":test BATCH +older chathistory {A}"),
+            format!("@batch=older;msgid={OLDER};time=2024-05-10T12:09:00Z :old!u@h BATCH +nested draft/multiline {A}"),
+            format!("@batch=nested :old!u@h PRIVMSG {A} :older-line-one"),
+            format!("@batch=nested :old!u@h PRIVMSG {A} :older-line-two"),
+            format!("@msgid={LAST};time=2024-05-10T12:20:00Z :live!u@h PRIVMSG {A} :arrived while browsing {}", "live-wrap ".repeat(18)),
+        ]).await;
+        wait_for(|| {
+            fixture
+                .ui
+                .has_channel_message(SERV, ChanNameRef::new(A), LAST)
+        })
+        .await;
+        assert_eq!(fixture.screen(), pinned);
+        fixture.expect_no_history().await;
+        fixture
+            .send(&["@batch=older :test BATCH -nested", ":test BATCH -older"])
+            .await;
+        wait_for(|| fixture.cursor(A).unwrap().oldest_id.as_deref() == Some(OLDER)).await;
+        assert_eq!(fixture.screen(), pinned);
+
+        fixture.scroll(Key::PageUp).await;
+        fixture.expect_before(A, OLDER).await;
+        wait_for(|| fixture.screen().contains("older-line-two")).await;
+        assert!(fixture.screen().contains("older-line-one"));
+        fixture.join(B).await;
+        fixture.expect_history(B).await;
+        fixture
+            .send(&[
+                format!("@draft/chathistory-end :test BATCH +beta chathistory {B}"),
+                ":test BATCH -beta".into(),
+                format!(":test FAIL CHATHISTORY TEMPORARILY_UNAVAILABLE BEFORE {A} :try again"),
+                format!(":live!u@h PRIVMSG {B} :beta ready"),
+            ])
+            .await;
+        wait_for(|| fixture.screen().contains("beta ready")).await;
+        assert_eq!(fixture.cursor(A).unwrap().oldest_id.as_deref(), Some(OLDER));
+        assert!(fixture.cursor(B).unwrap().exhausted);
+
+        fixture.focus(A);
+        fixture.scroll(Key::MouseWheelUp).await;
+        fixture.expect_before(A, OLDER).await;
+        fixture.send(&[
+            format!(":test BATCH +bad chathistory {A}"),
+            format!("@batch=bad;msgid={FINAL};time=2024-05-10T12:00:00Z :old!u@h BATCH +incomplete draft/multiline {A}"),
+            ":test BATCH -bad".into(),
+            format!("@msgid={MIDDLE} :live!u@h PRIVMSG {B} :partial processed"),
+        ]).await;
+        wait_for(|| {
+            fixture
+                .ui
+                .has_channel_message(SERV, ChanNameRef::new(B), MIDDLE)
+        })
+        .await;
+        fixture.scroll(Key::MouseWheelUp).await;
+        fixture.expect_before(A, OLDER).await;
+
+        let mut final_page = vec![format!(
+            "@draft/chathistory-end :test BATCH +final chathistory {A}"
+        )];
+        for i in 0..20 {
+            let id = if i == 0 {
+                FINAL.to_owned()
+            } else {
+                format!("01J00000000000000000001{i:03}")
+            };
+            final_page.push(format!("@batch=final;msgid={id};time=2024-05-10T12:00:{i:02}Z :old!u@h PRIVMSG {A} :final-{i:02}"));
+        }
+        final_page.push(":test BATCH -final".into());
+        fixture.send(&final_page).await;
+        wait_for(|| fixture.cursor(A).unwrap().exhausted).await;
+        fixture.scroll(Key::Home).await;
+        wait_for(|| fixture.screen().contains("final-00")).await;
+        fixture.expect_no_history().await;
+        assert_eq!(fixture.cursor(A).unwrap().oldest_id.as_deref(), Some(FINAL));
     });
 }

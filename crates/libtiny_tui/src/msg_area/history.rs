@@ -1,8 +1,104 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::{Line, MsgArea};
+use crate::HistoryCursor;
+
+const BROWSING_LINES: usize = 4096;
+const LIVE_LINES: usize = 2048;
 
 impl MsgArea {
+    pub(crate) fn progressive_history(&self) -> bool {
+        self.progressive
+    }
+
+    pub(crate) fn enable_progressive_history(&mut self) {
+        if self.progressive {
+            return;
+        }
+        self.progressive = true;
+        self.scrollback = self.scrollback.clamp(1, BROWSING_LINES);
+        while self.lines.len() > self.scrollback {
+            self.drop_oldest();
+        }
+        self.scroll = self
+            .scroll
+            .min((self.update_total_visible_lines() - self.height).max(0));
+    }
+
+    pub(crate) fn can_request_history(&mut self) -> bool {
+        self.reading.is_none()
+            && self.lines.len() < self.scrollback
+            && self.scroll >= self.update_total_visible_lines() - self.height
+    }
+
+    pub(crate) fn pin_history_view(&mut self) {
+        self.pinned = !self.lines.is_empty();
+    }
+
+    pub(super) fn is_anchored(&self) -> bool {
+        self.scroll != 0 || self.pinned
+    }
+
+    // Keep the browsing window intact at the cap by starting a separate live
+    // tail. Returning to live releases the pinned window.
+    pub(super) fn freeze_view(&mut self) {
+        let mut view = Self::new(self.width, self.height, self.scrollback, self.layout);
+        view.lines = std::mem::take(&mut self.lines);
+        view.message_counts = std::mem::take(&mut self.message_counts);
+        view.lines_height = self.lines_height.replace(0);
+        view.scroll = std::mem::take(&mut self.scroll);
+        view.pinned = std::mem::take(&mut self.pinned);
+        view.discarded = self.discarded;
+        self.reading = Some(Box::new(view));
+        self.discarded = true;
+    }
+
+    pub(super) fn follow_live(&mut self) {
+        let was_reading = self.pinned || self.scroll > 0 || self.reading.is_some();
+        self.reading = None;
+        self.scroll = 0;
+        self.pinned = false;
+        if self.progressive && was_reading {
+            while self.lines.len() > LIVE_LINES {
+                self.drop_oldest();
+            }
+        }
+    }
+
+    pub(crate) fn history_boundary(&self, cursor: &HistoryCursor) -> HistoryCursor {
+        let area = self.reading.as_deref().unwrap_or(self);
+        if cursor
+            .oldest_id
+            .as_deref()
+            .map_or(!area.discarded, |id| area.has_message(id))
+        {
+            return cursor.clone();
+        }
+        HistoryCursor {
+            oldest_id: area.lines.iter().find_map(message_id).map(str::to_owned),
+            exhausted: false,
+        }
+    }
+
+    pub(crate) fn prepend_history(&mut self, mut page: Self) -> bool {
+        page.lines
+            .retain(|line| message_id(line).is_some_and(|id| !self.has_message(id)));
+        if self.reading.is_some() || self.lines.len() + page.lines.len() > self.scrollback {
+            return false;
+        }
+        for mut line in page.lines.into_iter().rev() {
+            *self
+                .message_counts
+                .entry(line.identity.as_ref().unwrap().id.clone())
+                .or_default() += 1;
+            if let Some(height) = &mut self.lines_height {
+                *height += line.rendered_height(self.width);
+            }
+            self.lines.push_front(line);
+        }
+        true
+    }
+
     pub(crate) fn has_message(&self, id: &str) -> bool {
         self.message_counts.contains_key(id)
     }
@@ -102,4 +198,54 @@ impl MsgArea {
 
 fn message_id(line: &Line) -> Option<&str> {
     line.identity.as_ref().map(|identity| identity.id.as_ref())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::msg_area::{Layout, MessageIdentity, SegStyle};
+
+    fn append(area: &mut MsgArea, id: &str, text: &str) {
+        area.set_message_identity(Some(Rc::new(MessageIdentity::new(id, time::empty_tm()))));
+        area.add_text(text, SegStyle::UserMsg);
+        area.flush_line();
+    }
+
+    #[test]
+    fn live_overflow_preserves_the_visible_head_and_rebases_on_return_to_live() {
+        let mut area = MsgArea::new(10, 2, 4, Layout::Compact);
+        area.enable_progressive_history();
+        append(&mut area, "old", "wrapped head is visible");
+        append(&mut area, "next", "next");
+        append(&mut area, "live-1", "live-1");
+        append(&mut area, "live-2", "live-2");
+        area.scroll_top();
+        let pinned_offset = area.scroll;
+        let cursor = HistoryCursor {
+            oldest_id: Some("old".into()),
+            exhausted: true,
+        };
+        append(&mut area, "live-3", "live-3");
+        let reading = area.reading.as_ref().unwrap();
+        assert_eq!(reading.scroll, pinned_offset);
+        assert_eq!(reading.lines.len(), 4);
+        assert_eq!(area.history_boundary(&cursor), cursor);
+
+        for id in ["live-4", "live-5", "live-6", "live-7"] {
+            append(&mut area, id, id);
+        }
+        assert_eq!(area.reading.as_ref().unwrap().lines.len(), 4);
+        assert_eq!(area.lines.len(), 4);
+        area.scroll_bottom();
+        assert!(area.reading.is_none());
+        assert_eq!(
+            area.history_boundary(&cursor),
+            HistoryCursor {
+                oldest_id: Some("live-4".into()),
+                exhausted: false,
+            }
+        );
+    }
 }

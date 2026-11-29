@@ -108,6 +108,9 @@ impl UI {
     }
 
     delegate_ui!(subscribe_focus() -> Option<mpsc::UnboundedReceiver<MsgSource>>);
+    delegate_ui!(history_failed(serv: &str, chan: &ChanNameRef, request: u64,));
+    delegate_ui!(cancel_history(serv: &str,));
+    delegate_ui!(cancel_channel_history(serv: &str, chan: &ChanNameRef,));
     delegate_ui!(insert_history(
         serv: &str,
         chan: &ChanNameRef,
@@ -124,6 +127,15 @@ impl UI {
         send: impl FnOnce(u64) -> bool,
     ) {
         self.ui.request_initial_history(serv, chan, send);
+    }
+
+    pub(crate) fn request_older_history(
+        &self,
+        serv: &str,
+        chan: &ChanNameRef,
+        send: impl FnOnce(u64, Option<&str>) -> bool,
+    ) {
+        self.ui.request_older_history(serv, chan, send);
     }
 
     pub(crate) fn new_server_tab(&self, serv_name: &str, alias: Option<String>) {
@@ -405,6 +417,7 @@ fn handle_input_ev(
 ) {
     use libtiny_common::Event::*;
     match ev {
+        OlderHistory { source } => crate::history::request_older(ui, clients, &source),
         Quit { msg } => {
             ui.camp_arrival.cancel();
             for client in clients {

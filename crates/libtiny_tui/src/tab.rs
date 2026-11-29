@@ -13,7 +13,7 @@ pub(crate) struct Tab {
     pub(crate) widget: MessagingUI,
     pub(crate) src: MsgSource,
     pub(crate) style: TabStyle,
-    pub(crate) initial_history: Option<crate::tui::history::InitialHistory>,
+    pub(crate) history: crate::tui::history::TabHistory,
     pub(crate) hidden: bool,
     /// Alt-character to use to switch to this tab.
     pub(crate) switch: Option<char>,

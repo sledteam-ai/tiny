@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::{Layout, MessagingUI, MsgArea, SegStyle, Timestamp, Tm};
-use crate::{HistoryEntry, msg_area::MessageIdentity};
+use crate::{HistoryCursor, HistoryEntry, msg_area::MessageIdentity};
 
 impl MessagingUI {
     /// Add a new line with the given timestamp (`ts`) if we're not already showing the timestamp.
@@ -80,6 +80,9 @@ impl MessagingUI {
         self.add_timestamp(ts.into());
         let nick_color = self.get_nick_color(sender);
         let identity = msgid.map(|id| Rc::new(MessageIdentity::new(id, ts)));
+        if self.msg_area.progressive_history() {
+            self.msg_area.reserve_lines(lines.len() + 1);
+        }
         self.msg_area.write_multiline_chat(
             label,
             lines.iter().map(String::as_str),
@@ -119,6 +122,39 @@ impl MessagingUI {
 
 impl MessagingUI {
     pub(crate) fn insert_history(&mut self, entries: Vec<HistoryEntry>) {
+        let page = self.format_history(entries);
+        let old_tail = self.msg_area.num_lines().checked_sub(1);
+        self.msg_area.merge_history(page);
+        self.update_history_activity(old_tail);
+    }
+
+    pub(crate) fn prepend_history(&mut self, entries: Vec<HistoryEntry>) -> bool {
+        let page = self.format_history(entries);
+        let old_tail = self.msg_area.num_lines().checked_sub(1);
+        if !self.msg_area.prepend_history(page) {
+            return false;
+        }
+        self.update_history_activity(old_tail);
+        true
+    }
+
+    pub(crate) fn can_request_history(&mut self) -> bool {
+        self.msg_area.can_request_history()
+    }
+
+    pub(crate) fn pin_history_view(&mut self) {
+        self.msg_area.pin_history_view();
+    }
+
+    pub(crate) fn enable_progressive_history(&mut self) {
+        self.msg_area.enable_progressive_history();
+    }
+
+    pub(crate) fn history_boundary(&self, cursor: &HistoryCursor) -> HistoryCursor {
+        self.msg_area.history_boundary(cursor)
+    }
+
+    fn format_history(&self, entries: Vec<HistoryEntry>) -> MsgArea {
         let mut page = self.msg_area.history_staging_area();
         for entry in entries {
             let identity = Rc::new(MessageIdentity::new(&entry.id, entry.timestamp));
@@ -138,8 +174,10 @@ impl MessagingUI {
                 page.write_chat(label, &entry.body, color, false, false, Some(identity));
             }
         }
-        let old_tail = self.msg_area.num_lines().checked_sub(1);
-        self.msg_area.merge_history(page);
+        page
+    }
+
+    fn update_history_activity(&mut self, old_tail: Option<usize>) {
         if let Some(activity) = self.last_activity_line.as_mut()
             && Some(activity.line_idx) == old_tail
         {

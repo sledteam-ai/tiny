@@ -9,6 +9,9 @@ const SCROLL_CHUNK_LINES: i32 = 5;
 
 impl MsgArea {
     pub(crate) fn resize(&mut self, width: i32, height: i32) {
+        if let Some(view) = &mut self.reading {
+            view.resize(width, height);
+        }
         self.width = width;
         let old_height = self.height;
         self.height = height;
@@ -20,6 +23,10 @@ impl MsgArea {
     }
 
     pub(crate) fn draw(&mut self, tb: &mut Termbox, colors: &Colors, pos_x: i32, pos_y: i32) {
+        if let Some(view) = &mut self.reading {
+            view.draw(tb, colors, pos_x, pos_y);
+            return;
+        }
         // Where to render current line
         let mut row = pos_y + self.height - 1;
 
@@ -76,28 +83,23 @@ impl MsgArea {
     }
 
     pub(crate) fn scroll_up(&mut self) {
-        if self.scroll < max(0, self.update_total_visible_lines() - self.height) {
-            self.scroll += 1;
-        }
+        self.scroll_by(1);
     }
 
     pub(crate) fn scroll_down(&mut self) {
-        if self.scroll > 0 {
-            self.scroll -= 1;
-        }
+        self.scroll_by(-1);
     }
 
     pub(crate) fn scroll_chunk_up(&mut self) {
-        let max_scroll = max(0, self.update_total_visible_lines() - self.height);
-        self.scroll = (self.scroll + SCROLL_CHUNK_LINES).min(max_scroll);
+        self.scroll_by(SCROLL_CHUNK_LINES);
     }
 
     pub(crate) fn scroll_chunk_down(&mut self) {
-        self.scroll = max(0, self.scroll - SCROLL_CHUNK_LINES);
+        self.scroll_by(-SCROLL_CHUNK_LINES);
     }
 
     pub(crate) fn is_scrolled(&self) -> bool {
-        self.scroll > 0
+        self.is_anchored() || self.reading.is_some()
     }
 
     #[cfg(test)]
@@ -106,21 +108,34 @@ impl MsgArea {
     }
 
     pub(crate) fn scroll_top(&mut self) {
-        self.scroll = max(0, self.update_total_visible_lines() - self.height);
+        self.scroll_by(i32::MAX);
     }
 
     pub(crate) fn scroll_bottom(&mut self) {
-        self.scroll = 0;
+        self.follow_live();
     }
 
     pub(crate) fn page_up(&mut self) {
-        for _ in 0..10 {
-            self.scroll_up();
-        }
+        self.scroll_by(10);
     }
 
     pub(crate) fn page_down(&mut self) {
-        self.scroll = max(0, self.scroll - 10);
+        self.scroll_by(-10);
+    }
+
+    fn scroll_by(&mut self, rows: i32) {
+        let area = match self.reading {
+            Some(ref mut view) => view,
+            None => &mut *self,
+        };
+        if rows > 0 {
+            let top = (area.update_total_visible_lines() - area.height).max(area.scroll);
+            area.scroll = area.scroll.saturating_add(rows).min(top);
+        } else if area.scroll + rows <= 0 {
+            self.follow_live();
+        } else {
+            area.scroll += rows;
+        }
     }
 
     /// Recalculate the scroll offset due to resizing of the window

@@ -171,6 +171,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
     match event {
         Event::ResolvingHost | Event::Disconnected | Event::ConnectionClosed => {
             ui.joins.end_connection(serv);
+            ui.cancel_history(serv);
         }
         Event::Connected => {
             ui.joins.reset(serv, false);
@@ -216,12 +217,13 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                     && params.len() >= 2
                     && params[1] == client.get_nick() =>
             {
+                let chan = ChanNameRef::new(&params[0]);
                 if let Some(connection) = ui.joins.0.borrow_mut().get_mut(serv) {
-                    let chan = ChanNameRef::new(&params[0]);
                     connection.joined.remove(chan);
                     connection.pending.remove(chan);
                     connection.retrying.remove(chan);
                 }
+                ui.cancel_channel_history(serv, chan);
             }
             Cmd::PART { chan, .. }
                 if matches!(&msg.pfx,
@@ -232,8 +234,12 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                     connection.joined.remove(chan.as_ref());
                     connection.pending.remove(chan.as_ref());
                 }
+                ui.cancel_channel_history(serv, chan);
             }
-            Cmd::ERROR { .. } => ui.joins.end_connection(serv),
+            Cmd::ERROR { .. } => {
+                ui.joins.end_connection(serv);
+                ui.cancel_history(serv);
+            }
             _ => {}
         },
         _ => {}

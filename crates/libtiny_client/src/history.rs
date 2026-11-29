@@ -1,4 +1,4 @@
-//! Correlate LATEST replies and keep playback out of the live IRC state machine.
+//! Correlate history replies and keep playback out of the live IRC state machine.
 
 use std::collections::HashMap;
 use std::future::pending;
@@ -11,6 +11,7 @@ use tokio::time::{Instant, sleep_until};
 use crate::{Event, multiline};
 
 const PAGE_SIZE: usize = 20;
+const BARRIER_PREFIX: &str = "tiny-history-";
 const TIMEOUT: Duration = Duration::from_secs(10);
 // Bound partial pages independently of the server's frame and byte budgets.
 const MAX_FRAMES: usize = 2048;
@@ -28,6 +29,8 @@ struct Request {
     id: u64,
     deadline: Option<Instant>,
     opened: bool,
+    barrier: u64,
+    subcommand: &'static str,
 }
 
 struct Page {
@@ -51,23 +54,42 @@ pub(crate) struct History {
     requests: HashMap<ChanName, Request>,
     pages: HashMap<String, Page>,
     children: HashMap<String, Child>,
+    barrier: u64,
 }
 
 impl History {
-    pub(crate) fn start(&mut self, channel: ChanName, request: u64) -> Option<String> {
+    pub(crate) fn start(
+        &mut self,
+        channel: ChanName,
+        request: u64,
+        before: Option<&str>,
+    ) -> Option<String> {
         if self.requests.contains_key(&channel) {
             return None;
         }
-        let command = format!("CHATHISTORY LATEST {} * {PAGE_SIZE}\r\n", channel.display());
+        let (subcommand, reference) = match before {
+            Some(id) => ("BEFORE", format!("msgid={id}")),
+            None => ("LATEST", "*".into()),
+        };
+        let command = format!(
+            "CHATHISTORY {subcommand} {} {reference} {PAGE_SIZE}\r\n",
+            channel.display()
+        );
         self.requests.insert(
             channel,
             Request {
                 id: request,
                 deadline: Some(Instant::now() + TIMEOUT),
                 opened: false,
+                barrier: 0,
+                subcommand,
             },
         );
         Some(command)
+    }
+
+    pub(crate) fn cancel(&mut self, channel: &ChanNameRef) {
+        self.requests.remove(channel);
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
@@ -77,24 +99,45 @@ impl History {
             .min()
     }
 
-    pub(crate) fn expire(&mut self) {
+    pub(crate) fn expire(&mut self) -> (Vec<Event>, String) {
         let now = Instant::now();
-        for request in self.requests.values_mut() {
+        let mut failures = Vec::new();
+        self.barrier += 1;
+        for (channel, request) in &mut self.requests {
             if request.deadline.is_some_and(|deadline| now >= deadline) {
-                // Keep the association until the late reply closes so it cannot
-                // be mistaken for a new request for this target.
+                // Vocal handles CHATHISTORY and PING in session order. Until the
+                // reply terminates or PONG arrives, its target remains reserved.
                 request.deadline = None;
+                request.barrier = self.barrier;
+                failures.push(Event::HistoryFailed {
+                    channel: channel.clone(),
+                    request: request.id,
+                });
             }
         }
         for page in self.pages.values_mut() {
-            if self
-                .requests
-                .get(&page.channel)
-                .is_some_and(|request| request.deadline.is_none())
-            {
+            if self.requests.get(&page.channel).is_none_or(|request| {
+                page.request != Some(request.id) || request.deadline.is_none()
+            }) {
                 page.discard();
             }
         }
+        (
+            failures,
+            format!("PING :{BARRIER_PREFIX}{}\r\n", self.barrier),
+        )
+    }
+
+    fn finish_barrier(&mut self, barrier: u64) {
+        self.pages.retain(|_, page| {
+            !self.requests.get(&page.channel).is_some_and(|request| {
+                page.request == Some(request.id) && (1..=barrier).contains(&request.barrier)
+            })
+        });
+        self.children
+            .retain(|_, child| self.pages.contains_key(&child.parent));
+        self.requests
+            .retain(|_, request| !(1..=barrier).contains(&request.barrier));
     }
 
     pub(crate) fn is_playback(&self, reference: &str) -> bool {
@@ -112,6 +155,15 @@ impl History {
     }
 
     pub(crate) fn route(&mut self, msg: Msg, bytes: usize) -> Option<Event> {
+        if let Cmd::PONG { server } = &msg.cmd
+            && let Some(barrier) = server
+                .strip_prefix(BARRIER_PREFIX)
+                .and_then(|token| token.parse::<u64>().ok())
+            && barrier <= self.barrier
+        {
+            self.finish_barrier(barrier);
+            return None;
+        }
         let parent = msg.tag_value("batch");
 
         if let Cmd::BATCH {
@@ -122,11 +174,12 @@ impl History {
         {
             match batch_type.as_deref() {
                 Some("chathistory") if parent.is_none() => {
+                    if let Some(page) = self.pages.get_mut(reference) {
+                        page.discard();
+                        return None;
+                    }
                     let channel = ChanName::new(params.first().cloned().unwrap_or_default());
                     let request = self.requests.get_mut(&channel).and_then(|request| {
-                        if params.len() != 1 {
-                            return None;
-                        }
                         if request.opened {
                             return None;
                         }
@@ -142,8 +195,7 @@ impl History {
                         entries: Vec::new(),
                         multiline: Default::default(),
                     };
-                    if let Some(previous) = self.pages.remove(reference) {
-                        self.release_request(&previous);
+                    if params.len() != 1 {
                         page.discard();
                     }
                     self.pages.insert(reference.clone(), page);
@@ -154,20 +206,24 @@ impl History {
                     self.children
                         .retain(|_, child| child.parent != *reference || !child.closed);
                     let request = self.release_request(&page)?;
-                    if page.frames >= MAX_FRAMES
-                        || parent.is_some()
-                        || request
+                    if page.frames < MAX_FRAMES
+                        && parent.is_none()
+                        && request
                             .deadline
-                            .is_none_or(|deadline| Instant::now() >= deadline)
+                            .is_some_and(|deadline| Instant::now() < deadline)
+                        && let Some(messages) = page.entries.into_iter().collect::<Option<Vec<_>>>()
                     {
-                        return None;
+                        return Some(Event::History(HistoryPage {
+                            channel: page.channel,
+                            request: request.id,
+                            exhausted: page.exhausted,
+                            messages,
+                        }));
                     }
-                    return Some(Event::History(HistoryPage {
+                    return Some(Event::HistoryFailed {
                         channel: page.channel,
                         request: request.id,
-                        exhausted: page.exhausted,
-                        messages: page.entries.into_iter().collect::<Option<Vec<_>>>()?,
-                    }));
+                    });
                 }
                 None if self.children.contains_key(reference) => {
                     let child = self.children.get_mut(reference).unwrap();
@@ -280,7 +336,10 @@ impl History {
                 .is_some_and(|command| command == "CHATHISTORY")
         {
             if let [_, _, subcommand, channel, ..] = params.as_slice()
-                && subcommand == "LATEST"
+                && self
+                    .requests
+                    .get(ChanNameRef::new(channel))
+                    .is_some_and(|request| request.subcommand == subcommand)
                 && let Some(request) = self.requests.remove(ChanNameRef::new(channel))
             {
                 for page in self
@@ -290,6 +349,10 @@ impl History {
                 {
                     page.discard();
                 }
+                return Some(Event::HistoryFailed {
+                    channel: ChanName::new(channel.clone()),
+                    request: request.id,
+                });
             }
             return None;
         }
@@ -351,7 +414,7 @@ mod tests {
     fn expired_history_stays_quarantined_and_empty_end_marker_is_preserved() {
         let mut history = History::default();
         let channel = ChanName::new("#terrain".into());
-        history.start(channel.clone(), 1).unwrap();
+        history.start(channel.clone(), 1, None).unwrap();
         assert!(feed(&mut history, ":server BATCH +old chathistory #terrain").is_none());
         assert!(feed(&mut history, "@batch=old :a!u@h PRIVMSG #terrain :partial").is_none());
         history.requests.get_mut(&channel).unwrap().deadline = Some(Instant::now());
@@ -362,9 +425,12 @@ mod tests {
             feed(&mut history, ":a!u@h PRIVMSG #terrain :live"),
             Some(Event::Msg(_))
         ));
-        assert!(feed(&mut history, ":server BATCH -old").is_none());
+        assert!(matches!(
+            feed(&mut history, ":server BATCH -old"),
+            Some(Event::HistoryFailed { request: 1, .. })
+        ));
 
-        history.start(channel.clone(), 2).unwrap();
+        history.start(channel.clone(), 2, None).unwrap();
         assert!(
             feed(
                 &mut history,
@@ -382,9 +448,44 @@ mod tests {
     }
 
     #[test]
+    fn timeout_barrier_releases_an_unfinished_before_request_for_retry() {
+        let mut history = History::default();
+        let channel = ChanName::new("#terrain".into());
+        let anchor = Some("cursor");
+        assert_eq!(
+            history.start(channel.clone(), 1, anchor).as_deref(),
+            Some("CHATHISTORY BEFORE #terrain msgid=cursor 20\r\n")
+        );
+        history.requests.get_mut(&channel).unwrap().deadline = Some(Instant::now());
+        let (failures, barrier) = history.expire();
+        assert!(matches!(
+            failures.as_slice(),
+            [Event::HistoryFailed { request: 1, .. }]
+        ));
+        assert!(history.start(channel.clone(), 2, anchor).is_none());
+        assert!(feed(&mut history, ":server BATCH +old chathistory #terrain").is_none());
+        assert!(feed(&mut history, "@batch=old :old!u@h PRIVMSG #terrain :late").is_none());
+        let token = barrier.trim_end().strip_prefix("PING ").unwrap();
+        assert!(feed(&mut history, &format!("PONG {token}")).is_none());
+        assert!(!history.is_playback("old"));
+        history.start(channel, 2, anchor).unwrap();
+        assert!(feed(&mut history, ":server BATCH +retry chathistory #terrain").is_none());
+        assert!(matches!(
+            feed(&mut history, ":server BATCH -retry"),
+            Some(Event::History(HistoryPage {
+                request: 2,
+                exhausted: false,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
     fn nested_playback_restores_raw_body_and_opener_metadata_in_page_order() {
         let mut history = History::default();
-        history.start(ChanName::new("#terrain".into()), 1).unwrap();
+        history
+            .start(ChanName::new("#terrain".into()), 1, None)
+            .unwrap();
         for line in [
             ":server BATCH +page chathistory #terrain",
             "@batch=page;msgid=abc;time=2024-01-01T00:00:00.123Z;sledteam/role-name=old\\sname :a!u@h BATCH +nested draft/multiline #terrain",

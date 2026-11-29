@@ -1,11 +1,12 @@
-//! Initial playback state belongs to the tab instance.
+//! Playback and pagination state belong to the tab instance.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use libtiny_common::ChanNameRef;
 use time::Tm;
 
-use super::TUI;
+use super::{TUI, TUIRet};
+use crate::key_map::KeyAction;
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -23,12 +24,40 @@ pub struct HistoryCursor {
     pub exhausted: bool,
 }
 
-pub(crate) enum InitialHistory {
-    Requested(u64),
-    Loaded(HistoryCursor),
+#[derive(Default)]
+pub(crate) struct TabHistory {
+    pending: Option<(u64, Option<String>)>,
+    cursor: Option<HistoryCursor>,
+    attempted: bool,
+    blocked_at: Option<String>,
 }
 
 impl TUI {
+    pub(crate) fn older_history_input(&mut self, action: KeyAction) -> Option<TUIRet> {
+        let tab = &mut self.tabs[self.active_idx];
+        if matches!(
+            action,
+            KeyAction::MessagesPageUp
+                | KeyAction::MessagesScrollUp
+                | KeyAction::MessagesScrollChunkUp
+                | KeyAction::MessagesScrollTop
+        ) && tab.history.attempted
+            && tab.history.pending.is_none()
+            && tab.widget.can_request_history()
+            && tab.history.can_fetch(
+                tab.history
+                    .cursor
+                    .as_ref()
+                    .map(|cursor| tab.widget.history_boundary(cursor))
+                    .as_ref(),
+            )
+        {
+            tab.widget.pin_history_view();
+            return Some(TUIRet::OlderHistory(tab.src.clone()));
+        }
+        None
+    }
+
     pub(crate) fn request_initial_history(
         &mut self,
         serv: &str,
@@ -39,10 +68,10 @@ impl TUI {
             return;
         };
         let tab = &mut self.tabs[index];
-        if tab.initial_history.is_none() {
-            let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
-            if send(request) {
-                tab.initial_history = Some(InitialHistory::Requested(request));
+        if !tab.history.attempted {
+            tab.history.start(None, |request, _| send(request));
+            if tab.history.attempted {
+                tab.widget.enable_progressive_history();
             }
         }
     }
@@ -52,30 +81,128 @@ impl TUI {
         serv: &str,
         chan: &ChanNameRef,
         request: u64,
-        cursor: HistoryCursor,
+        mut cursor: HistoryCursor,
         entries: Vec<HistoryEntry>,
     ) {
         let Some(index) = self.find_chan_tab_idx(serv, chan) else {
             return;
         };
         let tab = &mut self.tabs[index];
-        if matches!(tab.initial_history, Some(InitialHistory::Requested(id)) if id == request) {
-            tab.widget.insert_history(entries);
-            tab.initial_history = Some(InitialHistory::Loaded(cursor));
+        if !tab.history.is_pending(request) {
+            return;
         }
+        let (_, before) = tab.history.pending.take().unwrap();
+        if before.is_some() {
+            if tab
+                .history
+                .cursor
+                .as_ref()
+                .and_then(|cursor| tab.widget.history_boundary(cursor).oldest_id)
+                != before
+            {
+                return;
+            }
+            if cursor.oldest_id.is_none() {
+                if !cursor.exhausted {
+                    return;
+                }
+                cursor.oldest_id = before.clone();
+            } else if cursor.oldest_id == before {
+                return;
+            }
+            if !tab.widget.prepend_history(entries) {
+                tab.history.blocked_at = before;
+                return;
+            }
+        } else {
+            tab.widget.insert_history(entries);
+        }
+        tab.history.cursor = Some(cursor);
     }
 
     pub(crate) fn history_cursor(&self, serv: &str, chan: &ChanNameRef) -> Option<HistoryCursor> {
         let index = self.find_chan_tab_idx(serv, chan)?;
-        match &self.tabs[index].initial_history {
-            Some(InitialHistory::Loaded(cursor)) => Some(cursor.clone()),
-            _ => None,
+        let tab = &self.tabs[index];
+        Some(tab.widget.history_boundary(tab.history.cursor.as_ref()?))
+    }
+
+    pub(crate) fn request_older_history(
+        &mut self,
+        serv: &str,
+        chan: &ChanNameRef,
+        send: impl FnOnce(u64, Option<&str>) -> bool,
+    ) {
+        let Some(index) = self.find_chan_tab_idx(serv, chan) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        if tab.history.pending.is_some() || !tab.widget.can_request_history() {
+            return;
+        }
+        let boundary = tab
+            .history
+            .cursor
+            .as_ref()
+            .map(|cursor| tab.widget.history_boundary(cursor));
+        if !tab.history.can_fetch(boundary.as_ref()) {
+            return;
+        }
+        let before = boundary
+            .as_ref()
+            .and_then(|cursor| cursor.oldest_id.as_deref());
+        tab.history.start(before, send);
+        if tab.history.pending.is_some() {
+            tab.widget.enable_progressive_history();
+            tab.widget.pin_history_view();
+        }
+    }
+
+    pub(crate) fn history_failed(&mut self, serv: &str, chan: &ChanNameRef, request: u64) {
+        if let Some(index) = self.find_chan_tab_idx(serv, chan)
+            && self.tabs[index].history.is_pending(request)
+        {
+            self.tabs[index].history.pending = None;
+        }
+    }
+
+    pub(crate) fn cancel_channel_history(&mut self, serv: &str, chan: &ChanNameRef) {
+        if let Some(index) = self.find_chan_tab_idx(serv, chan) {
+            self.tabs[index].history.pending = None;
+        }
+    }
+
+    pub(crate) fn cancel_history(&mut self, serv: &str) {
+        for tab in &mut self.tabs {
+            if matches!(&tab.src, libtiny_common::MsgSource::Chan { serv: server, .. } if server == serv)
+            {
+                tab.history.pending = None;
+            }
         }
     }
 
     pub(crate) fn has_channel_message(&self, serv: &str, chan: &ChanNameRef, id: &str) -> bool {
         self.find_chan_tab_idx(serv, chan)
             .is_some_and(|index| self.tabs[index].widget.has_message(id))
+    }
+}
+
+impl TabHistory {
+    fn can_fetch(&self, boundary: Option<&HistoryCursor>) -> bool {
+        !boundary.is_some_and(|cursor| {
+            cursor.exhausted || (self.blocked_at.is_some() && self.blocked_at == cursor.oldest_id)
+        })
+    }
+
+    fn is_pending(&self, request: u64) -> bool {
+        self.pending.as_ref().is_some_and(|(id, _)| *id == request)
+    }
+
+    fn start(&mut self, before: Option<&str>, send: impl FnOnce(u64, Option<&str>) -> bool) {
+        let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+        if send(request, before) {
+            self.pending = Some((request, before.map(str::to_owned)));
+            self.attempted = true;
+        }
     }
 }
 

@@ -20,7 +20,21 @@ pub(crate) fn request_for(ui: &UI, client: &dyn Client, source: &MsgSource) {
     if serv == client.get_serv_name() && ui.is_terrain(serv, chan) && ui.joins.is_joined(serv, chan)
     {
         ui.request_initial_history(serv, chan, |request| {
-            client.request_initial_history(chan, request)
+            client.request_history(chan, request, None)
+        });
+    }
+}
+
+pub(crate) fn request_older(ui: &UI, clients: &[libtiny_client::Client], source: &MsgSource) {
+    let MsgSource::Chan { serv, chan } = source else {
+        return;
+    };
+    if ui.is_terrain(serv, chan)
+        && ui.joins.is_joined(serv, chan)
+        && let Some(client) = clients.iter().find(|client| client.get_serv_name() == serv)
+    {
+        ui.request_older_history(serv, chan, |request, before| {
+            client.request_history(chan, request, before)
         });
     }
 }
@@ -35,6 +49,7 @@ pub(crate) fn display(ui: &UI, serv: &str, page: HistoryPage) {
         .map(decode)
         .collect::<Option<Vec<_>>>()
     else {
+        ui.history_failed(serv, &page.channel, page.request);
         return;
     };
     let cursor = HistoryCursor {

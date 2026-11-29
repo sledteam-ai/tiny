@@ -19,7 +19,9 @@ impl MsgArea {
         // anchored scrollback viewport only when that line is already entirely
         // below it. If the viewport still intersects the growing line, keep
         // following live output instead of moving upward once per new wrap.
-        if self.scroll != 0 && idx + 1 == self.lines.len() {
+        if self.progressive && self.is_anchored() && idx + 1 == self.lines.len() {
+            self.scroll += new_height - old_height;
+        } else if self.scroll != 0 && idx + 1 == self.lines.len() {
             if self.scroll < old_height {
                 self.scroll = 0;
             } else {

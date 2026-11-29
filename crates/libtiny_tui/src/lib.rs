@@ -233,6 +233,9 @@ async fn input_handler<S>(
                             .unwrap();
                     }
 
+                    Some(TUIRet::OlderHistory(source)) => {
+                        let _ = snd_ev.try_send(Event::OlderHistory { source });
+                    }
                     None => {}
                 }
             }
@@ -383,6 +386,20 @@ impl TUI {
         }
     }
 
+    pub fn request_older_history(
+        &self,
+        serv: &str,
+        chan: &ChanNameRef,
+        send: impl FnOnce(u64, Option<&str>) -> bool,
+    ) {
+        if let Some(tui) = self.inner.upgrade() {
+            tui.borrow_mut().request_older_history(serv, chan, send);
+        }
+    }
+
+    delegate!(history_failed(serv: &str, chan: &ChanNameRef, request: u64,));
+    delegate!(cancel_history(serv: &str,));
+    delegate!(cancel_channel_history(serv: &str, chan: &ChanNameRef,));
     delegate!(insert_history(
         serv: &str,
         chan: &ChanNameRef,

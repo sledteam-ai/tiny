@@ -121,6 +121,10 @@ pub enum Event {
     /// One logical IRCv3 `draft/multiline` message reconstructed from a completed batch.
     MultilineMsg(wire::Msg),
     History(HistoryPage),
+    HistoryFailed {
+        channel: ChanName,
+        request: u64,
+    },
     /// A wire-protocol error
     WireError(String),
     /// Channel join error message
@@ -172,11 +176,20 @@ impl Client {
         connect(server_info, true)
     }
 
-    pub fn request_initial_history(&self, channel: &ChanNameRef, request: u64) -> bool {
+    pub fn request_history(
+        &self,
+        channel: &ChanNameRef,
+        request: u64,
+        before: Option<&str>,
+    ) -> bool {
         self.state.history_ready()
             && self
                 .msg_chan
-                .try_send(Cmd::History(channel.to_owned(), request))
+                .try_send(Cmd::History(
+                    channel.to_owned(),
+                    request,
+                    before.map(str::to_owned),
+                ))
                 .is_ok()
     }
 
@@ -308,7 +321,7 @@ enum Cmd {
     /// Send this IRC message to the server. Note that this needs to be a valid IRC message
     /// (including the trailing "\r\n").
     Msg(String),
-    History(libtiny_common::ChanName, u64),
+    History(libtiny_common::ChanName, u64, Option<String>),
     /// Reconnect to the server, possibly using a new port.
     Reconnect(Option<u16>),
     /// Close the connection. This sends a QUIT message to the server (with optional "reason") and
@@ -533,12 +546,16 @@ async fn main_loop(
                             debug!("main loop: command channel terminated from the other end");
                             // That's OK, rcv_cmd will never be ready again
                         }
-                        Some(Cmd::History(channel, request)) => {
+                        Some(Cmd::History(channel, request, before)) => {
                             if irc_state.history_ready()
-                                && let Some(command) = history.start(channel, request)
+                                && let Some(command) = history.start(channel.clone(), request, before.as_deref())
                             {
-                                let _ = snd_msg.try_send(command);
+                                if snd_msg.try_send(command).is_ok() {
+                                    continue;
+                                }
+                                history.cancel(&channel);
                             }
+                            snd_ev.send(Event::HistoryFailed { channel, request }).await.unwrap();
                         }
                         Some(Cmd::Msg(irc_msg)) => {
                             snd_msg.try_send(irc_msg).unwrap();
@@ -642,7 +659,13 @@ async fn main_loop(
                         }
                     }
                 }
-                _ = history::wait_for_deadline(history.deadline()).fuse() => history.expire(),
+                _ = history::wait_for_deadline(history.deadline()).fuse() => {
+                    let (failures, barrier) = history.expire();
+                    let _ = snd_msg.send(barrier).await;
+                    for event in failures {
+                        snd_ev.send(event).await.unwrap();
+                    }
+                },
                 ping_ev = rcv_ping_evs.next() => {
                     match ping_ev {
                         None => {

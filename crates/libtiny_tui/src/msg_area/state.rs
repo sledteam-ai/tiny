@@ -10,6 +10,10 @@ pub(crate) struct MsgArea {
     pub(super) lines: VecDeque<Line>,
     pub(super) message_counts: HashMap<Rc<str>, usize>,
     pub(super) scrollback: usize,
+    pub(super) progressive: bool,
+    pub(super) pinned: bool,
+    pub(super) discarded: bool,
+    pub(super) reading: Option<Box<MsgArea>>,
 
     // Rendering related
     pub(super) width: i32,
@@ -56,6 +60,10 @@ impl MsgArea {
             lines: VecDeque::with_capacity(512.min(scrollback)),
             message_counts: HashMap::new(),
             scrollback,
+            progressive: false,
+            pinned: false,
+            discarded: false,
+            reading: None,
             width,
             height,
             scroll: 0,

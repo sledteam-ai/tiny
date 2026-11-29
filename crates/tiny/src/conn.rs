@@ -18,7 +18,7 @@ pub(crate) trait Client {
 
     fn join(&self, _chan: &ChanNameRef) {}
 
-    fn request_initial_history(&self, _chan: &ChanNameRef, _request: u64) -> bool {
+    fn request_history(&self, _chan: &ChanNameRef, _request: u64, _before: Option<&str>) -> bool {
         false
     }
 
@@ -29,8 +29,8 @@ pub(crate) trait Client {
 }
 
 impl Client for libtiny_client::Client {
-    fn request_initial_history(&self, chan: &ChanNameRef, request: u64) -> bool {
-        self.request_initial_history(chan, request)
+    fn request_history(&self, chan: &ChanNameRef, request: u64, before: Option<&str>) -> bool {
+        self.request_history(chan, request, before)
     }
 
     fn sledserv_request_fits(&self, request: &str) -> bool {
@@ -157,6 +157,9 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
             handle_irc_msg(ui, client, msg, true);
         }
         History(page) => crate::history::display(ui, client.get_serv_name(), page),
+        HistoryFailed { channel, request } => {
+            ui.history_failed(client.get_serv_name(), &channel, request)
+        }
         WireError(err) => {
             ui.add_err_msg(
                 &format!("Wire protocol error: {err}"),

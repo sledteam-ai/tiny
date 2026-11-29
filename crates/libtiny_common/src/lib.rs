@@ -261,11 +261,19 @@ pub enum TabStyle {
 /// UI events.
 #[derive(Debug)]
 pub enum Event {
+    OlderHistory {
+        source: MsgSource,
+    },
     /// User wants to quit.
-    Quit { msg: Option<String> },
+    Quit {
+        msg: Option<String>,
+    },
 
     /// A message was sent.
-    Msg { msg: String, source: MsgSource },
+    Msg {
+        msg: String,
+        source: MsgSource,
+    },
 
     /// A multi-line message was sent.
     ///
@@ -276,5 +284,8 @@ pub enum Event {
     },
 
     /// A command was submitted. `cmd` won't have an initial '/'.
-    Cmd { cmd: String, source: MsgSource },
+    Cmd {
+        cmd: String,
+        source: MsgSource,
+    },
 }
