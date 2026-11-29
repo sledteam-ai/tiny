@@ -14,6 +14,18 @@ impl MsgArea {
         self.line_buf.add_text(str, style);
     }
 
+    pub(crate) fn set_message_id(&mut self, msgid: Option<std::rc::Rc<str>>) {
+        self.line_buf.msgid = msgid;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn message_ids(&self) -> Vec<Option<&str>> {
+        self.lines
+            .iter()
+            .map(|line| line.msgid.as_deref())
+            .collect()
+    }
+
     pub(crate) fn flush_line(&mut self) -> usize {
         let line_height = self.line_buf.rendered_height(self.width);
         // Check if we're about to overflow

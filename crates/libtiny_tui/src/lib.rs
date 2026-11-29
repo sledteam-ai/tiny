@@ -291,6 +291,7 @@ impl TUI {
         highlight: bool,
         is_action: bool,
         channel_label: Option<&str>,
+        msgid: Option<&str>,
     ));
     delegate!(add_multiline_privmsg(
         sender: &str,
@@ -306,6 +307,7 @@ impl TUI {
         target: &MsgTarget,
         highlight: bool,
         channel_label: Option<&str>,
+        msgid: Option<&str>,
     ));
     delegate!(add_nick(nick: &str, ts: Option<Tm>, target: &MsgTarget,));
     delegate!(remove_nick(nick: &str, ts: Option<Tm>, target: &MsgTarget,));

@@ -553,6 +553,7 @@ impl MessagingUI {
         self.msg_area.flush_line();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_privmsg(
         &mut self,
         sender: &str,
@@ -561,6 +562,7 @@ impl MessagingUI {
         ts: Timestamp,
         highlight: bool,
         is_action: bool,
+        msgid: Option<&str>,
     ) {
         // HACK: Some servers (bridges) don't send RPL_NAMREPLY and JOIN/PART messages but we still
         // want to support tab completion on those servers, so when we see a message from someone
@@ -597,6 +599,7 @@ impl MessagingUI {
 
         self.msg_area.add_text(msg, msg_style);
         self.msg_area.set_current_line_alignment();
+        self.msg_area.set_message_id(msgid.map(Into::into));
         self.msg_area.flush_line();
     }
 
@@ -607,7 +610,9 @@ impl MessagingUI {
         lines: &[String],
         ts: Timestamp,
         highlight: bool,
+        msgid: Option<&str>,
     ) {
+        let msgid: Option<std::rc::Rc<str>> = msgid.map(Into::into);
         self.nicks.insert(sender);
         self.add_timestamp(ts);
 
@@ -616,6 +621,7 @@ impl MessagingUI {
         self.msg_area
             .add_text(&formatted_nick, SegStyle::NickColor(nick_color));
         self.msg_area.add_text(":", SegStyle::Faded);
+        self.msg_area.set_message_id(msgid.clone());
         self.msg_area.flush_line();
 
         let msg_style = if highlight {
@@ -625,6 +631,7 @@ impl MessagingUI {
         };
         for line in lines {
             self.msg_area.add_text(line, msg_style);
+            self.msg_area.set_message_id(msgid.clone());
             self.msg_area.flush_line();
         }
     }
@@ -752,3 +759,7 @@ impl MessagingUI {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "messaging_identity_tests.rs"]
+mod identity_tests;

@@ -8,6 +8,7 @@ mod config;
 mod conn;
 mod conn_task;
 mod debug_logging;
+mod irc_chat;
 mod joins;
 mod sledserv;
 mod sledteam_session;

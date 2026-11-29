@@ -66,6 +66,25 @@ impl State {
         self.inner.borrow().multiline_limits()
     }
 
+    pub(crate) fn echo_message(&self) -> bool {
+        self.inner.borrow().echo_message
+    }
+
+    pub(crate) fn is_nickserv_ident_echo(&self, message: &Msg) -> bool {
+        let inner = self.inner.borrow();
+        let Some(password) = &inner.nickserv_ident else {
+            return false;
+        };
+        matches!(
+            (&message.cmd, &message.pfx),
+            (wire::Cmd::PRIVMSG { target: wire::MsgTarget::User(target), msg, .. },
+                Some(Pfx::User { nick, .. } | Pfx::Ambiguous(nick)))
+                if target.eq_ignore_ascii_case("nickserv")
+                    && nick.eq_ignore_ascii_case(&inner.current_nick)
+                    && msg.strip_prefix("identify ") == Some(password)
+        )
+    }
+
     pub(crate) fn next_batch_reference(&self) -> String {
         self.inner.borrow_mut().next_batch_reference()
     }
@@ -141,6 +160,7 @@ struct StateInner {
     cap_ls: Vec<String>,
     advertised_multiline_limits: Option<(usize, usize)>,
     batch_negotiated: bool,
+    echo_message: bool,
     multiline_negotiated: bool,
     introduced: bool,
 
@@ -245,6 +265,7 @@ impl StateInner {
             cap_ls: Vec::new(),
             advertised_multiline_limits: None,
             batch_negotiated: false,
+            echo_message: false,
             multiline_negotiated: false,
             introduced: false,
             next_batch_reference: 1,
@@ -266,6 +287,7 @@ impl StateInner {
         self.cap_ls.clear();
         self.advertised_multiline_limits = None;
         self.batch_negotiated = false;
+        self.echo_message = false;
         self.multiline_negotiated = false;
         self.introduced = false;
     }
@@ -676,6 +698,7 @@ impl StateInner {
                     for cap in params.iter() {
                         match cap_name(cap) {
                             "batch" => self.batch_negotiated = true,
+                            "echo-message" => self.echo_message = !cap.starts_with('-'),
                             "draft/multiline" => self.multiline_negotiated = true,
                             _ => {}
                         }
@@ -699,6 +722,7 @@ impl StateInner {
                     for cap in params.iter() {
                         match cap_name(cap) {
                             "batch" => self.batch_negotiated = false,
+                            "echo-message" => self.echo_message = false,
                             "draft/multiline" => self.multiline_negotiated = false,
                             _ => {}
                         }
@@ -725,6 +749,11 @@ impl StateInner {
                     if self.advertised_multiline_limits.is_some() {
                         requested.push("draft/multiline");
                     }
+                    for cap in ["message-tags", "echo-message"] {
+                        if has_cap(cap) {
+                            requested.push(cap);
+                        }
+                    }
                     if self.server_info.sasl_auth.is_some() && has_cap("sasl") {
                         requested.push("sasl");
                     }
@@ -739,6 +768,7 @@ impl StateInner {
                     for cap in params.iter() {
                         match cap_name(cap) {
                             "batch" => self.batch_negotiated = false,
+                            "echo-message" => self.echo_message = false,
                             "draft/multiline" => self.multiline_negotiated = false,
                             _ => {}
                         }

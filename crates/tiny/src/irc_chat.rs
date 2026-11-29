@@ -1,0 +1,191 @@
+//! Present conversational IRC events with their wire identity.
+
+use std::borrow::Cow;
+
+use libtiny_common::{MsgTarget, TabStyle};
+use libtiny_wire::{self as wire, CTCP, Pfx};
+
+use crate::conn::{Client, mentions_user};
+use crate::ui::UI;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn show(
+    ui: &UI,
+    client: &dyn Client,
+    prefix: Option<Pfx>,
+    target: wire::MsgTarget,
+    msg: &str,
+    is_notice: bool,
+    ctcp: Option<CTCP>,
+    is_multiline: bool,
+    msgid: Option<&str>,
+) {
+    let Some(prefix) = prefix else {
+        debug!("PRIVMSG without prefix: {msg:?}");
+        return;
+    };
+    let serv = client.get_serv_name();
+    let nick = client.get_nick();
+    let sender = match &prefix {
+        Pfx::Server(server) => server,
+        Pfx::User { nick, .. } | Pfx::Ambiguous(nick) => nick,
+    };
+    let own = !matches!(prefix, Pfx::Server(_)) && sender.eq_ignore_ascii_case(&nick);
+    if let wire::MsgTarget::User(target) = &target {
+        if sender.eq_ignore_ascii_case(crate::sledserv::NICK)
+            && target.eq_ignore_ascii_case(&nick)
+            && !is_notice
+            && ctcp.is_none()
+            && let Some(reply) = ui.consume_sledserv_reply(serv, sender, msg)
+        {
+            crate::sledserv::apply_reply(client, ui, serv, reply);
+            return;
+        }
+        if own
+            && target.eq_ignore_ascii_case(crate::sledserv::NICK)
+            && ui.is_sledserv_request_echo(serv, msg)
+        {
+            return;
+        }
+    }
+
+    if ctcp == Some(CTCP::Version) {
+        if !own {
+            let target = if ui.user_tab_exists(serv, sender) {
+                MsgTarget::User { serv, nick: sender }
+            } else {
+                MsgTarget::Server { serv }
+            };
+            ui.add_client_msg(&format!("Received version request from {sender}"), &target);
+        }
+        return;
+    }
+
+    let ts = timestamp(msgid, ui.is_managed_server(serv));
+    let mut text = Cow::Borrowed(msg);
+    let (target, sender, highlight, style) = match &target {
+        wire::MsgTarget::Chan(chan) => {
+            let mentioned = !own
+                && if ui.is_managed_server(serv) {
+                    mentions_user(&msg.to_ascii_lowercase(), &nick.to_ascii_lowercase())
+                } else {
+                    mentions_user(msg, &nick)
+                };
+            if mentioned {
+                let mentions = MsgTarget::Server { serv: "mentions" };
+                ui.add_msg(
+                    &format!(
+                        "{} in {}:{}: {}",
+                        ui.participant_name(serv, sender),
+                        serv,
+                        ui.display_channel(serv, chan),
+                        msg
+                    ),
+                    ts,
+                    &mentions,
+                );
+                ui.set_tab_style(TabStyle::Highlight, &mentions);
+            }
+            if own && ctcp.is_none() {
+                text = display_address(ui, serv, msg);
+            }
+            (
+                MsgTarget::Chan { serv, chan },
+                sender.as_str(),
+                mentioned,
+                if mentioned {
+                    TabStyle::Highlight
+                } else {
+                    TabStyle::NewMsg
+                },
+            )
+        }
+        wire::MsgTarget::User(target) => {
+            let addressed_to_us = target.eq_ignore_ascii_case(&nick);
+            let (target, sender) = if matches!(prefix, Pfx::Server(_)) {
+                (MsgTarget::Server { serv }, serv)
+            } else if own {
+                (outgoing_user_target(serv, target), sender.as_str())
+            } else if addressed_to_us && is_notice && !ui.user_tab_exists(serv, sender) {
+                (MsgTarget::Server { serv }, sender.as_str())
+            } else {
+                (MsgTarget::User { serv, nick: sender }, sender.as_str())
+            };
+            let style = if own || matches!(prefix, Pfx::Server(_)) && !addressed_to_us {
+                TabStyle::NewMsg
+            } else {
+                TabStyle::Highlight
+            };
+            (target, sender, false, style)
+        }
+    };
+
+    let is_action = ctcp == Some(CTCP::Action);
+    if is_multiline && !is_action {
+        let lines = text.split('\n').map(str::to_owned).collect::<Vec<_>>();
+        ui.add_multiline_privmsg(sender, &lines, ts, &target, highlight, msgid);
+    } else {
+        ui.add_conversation(sender, &text, ts, &target, highlight, is_action, msgid);
+    }
+    ui.set_tab_style(style, &target);
+}
+
+pub(crate) fn outgoing_user_target<'a>(serv: &'a str, nick: &'a str) -> MsgTarget<'a> {
+    if ["nickserv", "chanserv"]
+        .iter()
+        .any(|service| nick.eq_ignore_ascii_case(service))
+    {
+        MsgTarget::Server { serv }
+    } else {
+        MsgTarget::User { serv, nick }
+    }
+}
+
+fn display_address<'a>(ui: &UI, serv: &str, text: &'a str) -> Cow<'a, str> {
+    let first_line = text.split('\n').next().unwrap_or_default();
+    let indentation = first_line.len() - first_line.trim_start().len();
+    let trimmed = &text[indentation..];
+    let Some((address, rest)) = trimmed.split_once(':') else {
+        return Cow::Borrowed(text);
+    };
+    if address.contains('\n') || address.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let label = ui.participant_name(serv, address);
+    if label == address {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("{}{label}:{rest}", &text[..indentation]))
+    }
+}
+
+fn timestamp(msgid: Option<&str>, managed: bool) -> time::Tm {
+    if managed
+        && let Some(value) = msgid
+        && let Ok(id) = value.parse::<ulid::Ulid>()
+        && id.to_string() == value
+    {
+        let ms = id.timestamp_ms() as i64;
+        time::at(time::Timespec::new(
+            ms / 1000,
+            (ms % 1000) as i32 * 1_000_000,
+        ))
+    } else {
+        time::now()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vocal_message_timestamp_uses_the_ulid_milliseconds() {
+        let ms = 1_800_000_000_123;
+        let id = ulid::Ulid::from_parts(ms, 9).to_string();
+        assert_eq!(
+            timestamp(Some(&id), true).to_timespec(),
+            time::Timespec::new(1_800_000_000, 123_000_000)
+        );
+    }
+}

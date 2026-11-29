@@ -115,6 +115,18 @@ impl PendingRequests {
         true
     }
 
+    pub(crate) fn matches_echo(&self, serv: &str, msg: &str) -> bool {
+        #[derive(Deserialize)]
+        struct RequestEcho<'a> {
+            request_id: &'a str,
+        }
+        serde_json::from_str::<RequestEcho<'_>>(msg).is_ok_and(|echo| {
+            self.inner.borrow().iter().any(|request| {
+                request.request_id == echo.request_id && request.origin.serv_name() == serv
+            })
+        })
+    }
+
     pub(crate) fn consume(&self, serv: &str, sender: &str, msg: &str) -> Option<LocalResponse> {
         if !sender.eq_ignore_ascii_case(NICK) {
             return None;

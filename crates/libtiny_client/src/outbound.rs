@@ -9,6 +9,10 @@ pub enum MultilineError {
 }
 
 impl Client {
+    pub fn echo_message(&self) -> bool {
+        self.state.echo_message()
+    }
+
     /// Send composed lines as one logical message. Single lines may also use
     /// this framing when ordinary PRIVMSG would require fragmentation.
     pub fn try_multiline_privmsg(

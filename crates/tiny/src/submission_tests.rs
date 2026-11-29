@@ -39,6 +39,14 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn new(limits: Option<(usize, usize)>, sledteam: bool) -> Self {
+        Self::with_echo(limits, sledteam, false).await
+    }
+
+    async fn with_echo(
+        limits: Option<(usize, usize)>,
+        sledteam: bool,
+        identified_echo: bool,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let nick = if sledteam { MUSHER } else { "musher" };
@@ -51,16 +59,19 @@ impl Fixture {
             let mut ready = Some(ready);
             while let Some(line) = incoming.next_line().await.unwrap() {
                 if line == "CAP LS 302" {
-                    let caps = limits.map_or(String::new(), |(bytes, lines)| {
+                    let mut caps = limits.map_or(String::new(), |(bytes, lines)| {
                         format!("batch draft/multiline=max-bytes={bytes},max-lines={lines}")
                     });
+                    if identified_echo {
+                        caps.push_str(" message-tags echo-message");
+                    }
                     write
                         .write_all(format!(":test CAP * LS :{caps}\r\n").as_bytes())
                         .await
                         .unwrap();
-                } else if line.starts_with("CAP REQ ") {
+                } else if let Some(caps) = line.strip_prefix("CAP REQ :") {
                     write
-                        .write_all(b":test CAP * ACK :batch draft/multiline\r\n")
+                        .write_all(format!(":test CAP * ACK :{caps}\r\n").as_bytes())
                         .await
                         .unwrap();
                 } else if line == "CAP END" {
@@ -85,6 +96,10 @@ impl Fixture {
                     let echo = if line.starts_with('@') {
                         let (tags, command) = line.split_once(' ').unwrap();
                         format!("{tags} :{nick}!u@h {command}\r\n")
+                    } else if identified_echo
+                        && (line.starts_with("PRIVMSG ") || line.starts_with("BATCH +"))
+                    {
+                        format!("@msgid={} :{nick}!u@h {line}\r\n", ulid::Ulid::new())
                     } else {
                         format!(":{nick}!u@h {line}\r\n")
                     };
@@ -232,6 +247,53 @@ fn run(test: impl Future<Output = ()>) {
 }
 
 use std::future::Future;
+
+#[test]
+fn negotiated_echo_displays_each_server_identified_submission_once() {
+    run(async {
+        let mut f = Fixture::with_echo(Some((16384, 64)), true, true).await;
+        assert!(f.clients[0].echo_message());
+        let mut ids = Vec::new();
+        for (text, composer) in [
+            ("repeat-identical", false),
+            ("repeat-identical", false),
+            ("mushbot: first 雪\n\n  last line  \n", true),
+        ] {
+            f.submit(text, composer).await;
+            assert_eq!(
+                f.screen().matches("repeat-identical").count(),
+                ids.len().min(2)
+            );
+            assert!(!f.screen().contains("first 雪"));
+            loop {
+                let event = f.events.recv().await.unwrap();
+                let message = match &event {
+                    ClientEvent::Msg(msg) | ClientEvent::MultilineMsg(msg) => msg,
+                    _ => continue,
+                };
+                let libtiny_wire::Cmd::PRIVMSG { msg, .. } = &message.cmd else {
+                    continue;
+                };
+                let id = message.tag("msgid").unwrap().value.clone().unwrap();
+                assert!(!ids.contains(&id));
+                ids.push(id);
+                if composer {
+                    assert_eq!(msg, &text.replacen("mushbot:", &format!("{MUSHBOT}:"), 1));
+                } else {
+                    assert_eq!(msg, text);
+                }
+                crate::conn::handle_conn_ev(&f.ui, &f.clients[0], event);
+                break;
+            }
+        }
+        let screen = f.screen();
+        assert_eq!(screen.matches("repeat-identical").count(), 2);
+        assert_eq!(screen.matches("mushbot: first 雪").count(), 1);
+        assert_eq!(screen.matches("last line").count(), 1);
+        assert!(ids.iter().all(|id| !screen.contains(id)));
+        assert!(!screen.contains(MUSHBOT));
+    });
+}
 
 #[test]
 fn submission_selects_transport_and_roundtrips_each_composition_once() {

@@ -79,9 +79,12 @@ impl TUI {
         highlight: bool,
         is_action: bool,
     ) {
-        self.add_privmsg_with_channel_label(sender, msg, ts, target, highlight, is_action, None)
+        self.add_privmsg_with_channel_label(
+            sender, msg, ts, target, highlight, is_action, None, None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_privmsg_with_channel_label(
         &mut self,
         sender: &str,
@@ -91,6 +94,7 @@ impl TUI {
         highlight: bool,
         is_action: bool,
         channel_label: Option<&str>,
+        msgid: Option<&str>,
     ) {
         // Embedded newlines belong to this one logical message; separate add_privmsg calls must
         // remain separate even when their sender and timestamp match.
@@ -103,6 +107,7 @@ impl TUI {
                 target,
                 highlight,
                 channel_label,
+                msgid,
             );
             return;
         }
@@ -125,6 +130,7 @@ impl TUI {
                 Timestamp::from(ts),
                 highlight,
                 is_action,
+                msgid,
             );
             if tab
                 .widget
@@ -144,9 +150,12 @@ impl TUI {
         target: &MsgTarget,
         highlight: bool,
     ) {
-        self.add_multiline_privmsg_with_channel_label(sender, lines, ts, target, highlight, None)
+        self.add_multiline_privmsg_with_channel_label(
+            sender, lines, ts, target, highlight, None, None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_multiline_privmsg_with_channel_label(
         &mut self,
         sender: &str,
@@ -155,6 +164,7 @@ impl TUI {
         target: &MsgTarget,
         highlight: bool,
         channel_label: Option<&str>,
+        msgid: Option<&str>,
     ) {
         let mut notifier = if let Some(serv) = target.serv_name() {
             self.get_tab_config(serv, target.chan_or_user_name())
@@ -167,8 +177,14 @@ impl TUI {
             .display_participant(target.serv_name().unwrap_or_default(), sender)
             .to_owned();
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget
-                .add_multiline_privmsg(sender, &label, lines, Timestamp::from(ts), highlight);
+            tab.widget.add_multiline_privmsg(
+                sender,
+                &label,
+                lines,
+                Timestamp::from(ts),
+                highlight,
+                msgid,
+            );
             if tab
                 .widget
                 .get_nick()

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::config::{Colors, Style};
 use crate::line_split::{LineDataCache, LineType};
 
@@ -8,6 +10,7 @@ use termbox_simple::{self, Termbox};
 /// screen.
 #[derive(Debug)]
 pub(crate) struct Line {
+    pub(super) msgid: Option<Rc<str>>,
     /// Line segments.
     segments: Vec<StyledString>,
 
@@ -84,6 +87,7 @@ impl Default for StyledString {
 impl Line {
     pub(crate) fn new() -> Line {
         Line {
+            msgid: None,
             segments: vec![],
             current_seg: StyledString::default(),
             line_data: LineDataCache::msg_line(0, None),

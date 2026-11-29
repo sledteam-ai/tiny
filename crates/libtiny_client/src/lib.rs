@@ -561,8 +561,11 @@ async fn main_loop(
                                         snd_ev.send(Event::WireError(err)).await.unwrap();
                                     }
                                     Ok(msg) => {
-                                        debug!("parsed msg: {msg:?}");
                                         pinger.reset();
+                                        if irc_state.is_nickserv_ident_echo(&msg) {
+                                            continue;
+                                        }
+                                        debug!("parsed msg: {msg:?}");
                                         let (mut msg, is_multiline) = match multiline.process(msg) {
                                             multiline::Output::Message(msg) => (msg, false),
                                             multiline::Output::Multiline(msg) => (msg, true),

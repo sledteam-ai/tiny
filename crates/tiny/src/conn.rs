@@ -172,8 +172,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
     use wire::Cmd::*;
     use wire::Pfx::*;
 
-    let wire::Msg { pfx, cmd, .. } = msg;
-    let ts = time::now();
+    let wire::Msg { pfx, cmd, tags } = msg;
     let serv = client.get_serv_name();
     match cmd {
         PRIVMSG {
@@ -182,224 +181,21 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             is_notice,
             ctcp,
         } => {
-            let pfx = match pfx {
-                Some(pfx) => pfx,
-                None => {
-                    debug!("PRIVMSG without prefix: {msg:?}");
-                    return;
-                }
-            };
-
-            // Sender to be shown in the UI
-            let sender = match pfx {
-                Server(ref serv) => serv,
-                User { ref nick, .. } | Ambiguous(ref nick) => nick,
-            };
-
-            if sender.eq_ignore_ascii_case(crate::sledserv::NICK)
-                && matches!(target, wire::MsgTarget::User(ref target) if target == &client.get_nick())
-                && !is_notice
-                && ctcp.is_none()
-            {
-                if let Some(reply) = ui.consume_sledserv_reply(serv, sender, &msg) {
-                    crate::sledserv::apply_reply(client, ui, serv, reply);
-                    return;
-                }
-            }
-
-            if ctcp == Some(wire::CTCP::Version) {
-                let msg_target = if ui.user_tab_exists(serv, sender) {
-                    MsgTarget::User { serv, nick: sender }
-                } else {
-                    MsgTarget::Server { serv }
-                };
-                ui.add_client_msg(
-                    &format!("Received version request from {sender}"),
-                    &msg_target,
-                );
-                return;
-            }
-
-            let is_action = ctcp == Some(wire::CTCP::Action);
-
-            match target {
-                wire::MsgTarget::Chan(chan) => {
-                    let ui_msg_target = MsgTarget::Chan { serv, chan: &chan };
-                    // Highlight the message if it mentions us.
-                    let our_nick = client.get_nick();
-                    let mentioned = if ui.is_managed_server(serv) {
-                        mentions_user(&msg.to_ascii_lowercase(), &our_nick.to_ascii_lowercase())
-                    } else {
-                        mentions_user(&msg, &our_nick)
-                    };
-                    if mentioned {
-                        add_privmsg(
-                            ui,
-                            sender,
-                            &msg,
-                            ts,
-                            &ui_msg_target,
-                            true,
-                            is_action,
-                            is_multiline,
-                        );
-                        ui.set_tab_style(TabStyle::Highlight, &ui_msg_target);
-                        let mentions_target = MsgTarget::Server { serv: "mentions" };
-                        ui.add_msg(
-                            &format!(
-                                "{} in {}:{}: {}",
-                                ui.participant_name(serv, sender),
-                                serv,
-                                ui.display_channel(serv, &chan),
-                                msg
-                            ),
-                            ts,
-                            &mentions_target,
-                        );
-                        ui.set_tab_style(TabStyle::Highlight, &mentions_target);
-                    } else {
-                        add_privmsg(
-                            ui,
-                            sender,
-                            &msg,
-                            ts,
-                            &ui_msg_target,
-                            false,
-                            is_action,
-                            is_multiline,
-                        );
-                        ui.set_tab_style(TabStyle::NewMsg, &ui_msg_target);
-                    }
-                }
-                wire::MsgTarget::User(target) => {
-                    // If the sender is a server we show the message in the server tab. Otherwise
-                    // we show it in a private tab.
-                    //
-                    // Some bouncers send PRIVMSGs from users with ambiguous prefix without a
-                    // `user@host` part so we treat ambiguity as nick. See #247.
-                    match pfx {
-                        Server(_) => {
-                            let msg_target = MsgTarget::Server { serv };
-                            add_privmsg(
-                                ui,
-                                serv,
-                                &msg,
-                                ts,
-                                &msg_target,
-                                false,
-                                is_action,
-                                is_multiline,
-                            );
-                            if target == client.get_nick() {
-                                ui.set_tab_style(TabStyle::Highlight, &msg_target);
-                            } else {
-                                ui.set_tab_style(TabStyle::NewMsg, &msg_target);
-                            }
-                        }
-                        User { ref nick, .. } | Ambiguous(ref nick) => {
-                            if target == client.get_nick() {
-                                // Message is sent to us. Show NOTICE messages in server tabs if we
-                                // don't have a tab for the sender already (see #21).
-                                let msg_target = if is_notice && !ui.user_tab_exists(serv, nick) {
-                                    MsgTarget::Server { serv }
-                                } else {
-                                    MsgTarget::User { serv, nick }
-                                };
-                                add_privmsg(
-                                    ui,
-                                    nick,
-                                    &msg,
-                                    ts,
-                                    &msg_target,
-                                    false,
-                                    is_action,
-                                    is_multiline,
-                                );
-                                ui.set_tab_style(TabStyle::Highlight, &msg_target);
-                            } else {
-                                // PRIVMSG not sent to us. This case can happen in a few cases:
-                                //
-                                // - When using a bouncer, see #271. When multiple clients connect
-                                //   to the same bouncer and one of them sends a PRIVMSG, the
-                                //   message is relayed to the other clients. Example:
-                                //
-                                //       <our_nick> PRIVMSG <target> :...
-                                //
-                                //   In this case (when the sender is us) we show the message in
-                                //   the target's tab and our nick as the sender.
-                                //
-                                // - When the message target is a "host mask" (e.g. message was
-                                //   sent to all users matching a mask), see #278. Example:
-                                //
-                                //       <some prefix> PRIVMSG $$* :...
-                                //
-                                //    In this case (when the sender is not us) we show the message
-                                //    in the target's tab as the prefix as the sender.
-
-                                match pfx {
-                                    Server(ref sender) => {
-                                        // A message sent by a server to someone other than us?
-                                        // The target is probably a host mask. Show the message in
-                                        // the server tab.
-                                        let msg_target = MsgTarget::Server { serv };
-                                        add_privmsg(
-                                            ui,
-                                            sender,
-                                            &msg,
-                                            ts,
-                                            &msg_target,
-                                            false,
-                                            is_action,
-                                            is_multiline,
-                                        );
-                                        ui.set_tab_style(TabStyle::Highlight, &msg_target);
-                                    }
-                                    User { ref nick, .. } | Ambiguous(ref nick) => {
-                                        if nick == &client.get_nick() {
-                                            // Case (1). Don't highlight the tab as `Highlight`:
-                                            // the message was sent by us so the tab probably
-                                            // doesn't need that much attention. Highlight as
-                                            // `NewMsg` instead.
-                                            let msg_target = MsgTarget::User {
-                                                serv,
-                                                nick: &target,
-                                            };
-                                            add_privmsg(
-                                                ui,
-                                                &client.get_nick(),
-                                                &msg,
-                                                ts,
-                                                &msg_target,
-                                                false,
-                                                is_action,
-                                                is_multiline,
-                                            );
-                                            // Don't highlight the tab as `Highlight`: the message was sent by us so
-                                            // the tab probably doesn't need that much attention. Highlight as `NewMsg`
-                                            // instead.
-                                            ui.set_tab_style(TabStyle::NewMsg, &msg_target);
-                                        } else {
-                                            // Case (2)
-                                            let msg_target = MsgTarget::User { serv, nick };
-                                            add_privmsg(
-                                                ui,
-                                                nick,
-                                                &msg,
-                                                ts,
-                                                &msg_target,
-                                                false,
-                                                is_action,
-                                                is_multiline,
-                                            );
-                                            ui.set_tab_style(TabStyle::Highlight, &msg_target);
-                                        }
-                                    }
-                                };
-                            }
-                        }
-                    }
-                }
-            }
+            let msgid = tags
+                .iter()
+                .find(|tag| tag.key == "msgid")
+                .and_then(|tag| tag.value.as_deref());
+            crate::irc_chat::show(
+                ui,
+                client,
+                pfx,
+                target,
+                &msg,
+                is_notice,
+                ctcp,
+                is_multiline,
+                msgid,
+            );
         }
 
         JOIN { chan } => {
@@ -680,25 +476,6 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_privmsg(
-    ui: &UI,
-    sender: &str,
-    msg: &str,
-    ts: time::Tm,
-    target: &MsgTarget,
-    highlight: bool,
-    is_action: bool,
-    is_multiline: bool,
-) {
-    if is_multiline && !is_action {
-        let lines = msg.split('\n').map(str::to_owned).collect::<Vec<_>>();
-        ui.add_multiline_privmsg(sender, &lines, ts, target, highlight);
-    } else {
-        ui.add_privmsg(sender, msg, ts, target, highlight, is_action);
-    }
-}
-
 /// Whether `msg` mentions `nick`.
 ///
 /// This takes IRC nick syntax into account (following [1]) when checking match boundaries, to
@@ -706,7 +483,7 @@ fn add_privmsg(
 /// "abcd" we don't consider that a mention, but we consider it a mention in message "abc: hi".
 ///
 /// [1]: https://modern.ircdocs.horse/#clients
-fn mentions_user(msg: &str, nick: &str) -> bool {
+pub(crate) fn mentions_user(msg: &str, nick: &str) -> bool {
     for (match_idx, _) in msg.match_indices(nick) {
         if check_nick_left_boundary(msg, match_idx)
             && check_nick_right_boundary(msg, match_idx + nick.len())

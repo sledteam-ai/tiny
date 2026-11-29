@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use libtiny_wire::{Cmd, Msg};
+use libtiny_wire::{Cmd, MessageTag, Msg};
 
 pub(crate) enum Output {
     Message(Msg),
@@ -20,13 +20,15 @@ pub(crate) struct Reassembler {
 #[derive(Default)]
 struct Batch {
     target: String,
+    msgid: Option<MessageTag>,
     message: Option<Msg>,
 }
 
 impl Batch {
-    fn new(target: String) -> Self {
+    fn new(target: String, msgid: Option<MessageTag>) -> Self {
         Self {
             target,
+            msgid,
             message: None,
         }
     }
@@ -42,8 +44,10 @@ impl Reassembler {
             } if !reference.is_empty() && batch_type == "draft/multiline" && params.len() == 1 => {
                 // Reusing a reference abandons the incomplete batch rather than joining two
                 // logical messages under malformed framing.
-                self.batches
-                    .insert(reference.clone(), Batch::new(params[0].clone()));
+                self.batches.insert(
+                    reference.clone(),
+                    Batch::new(params[0].clone(), msg.tag("msgid").cloned()),
+                );
                 Output::Pending
             }
             Cmd::BATCH {
@@ -132,11 +136,17 @@ impl Batch {
     }
 
     fn push(&mut self, mut fragment: Msg, concat: bool) {
-        fragment
-            .tags
-            .retain(|tag| tag.key != "batch" && tag.key != "draft/multiline-concat");
+        fragment.tags.retain(|tag| {
+            !matches!(
+                tag.key.as_str(),
+                "batch" | "draft/multiline-concat" | "msgid"
+            )
+        });
         match &mut self.message {
-            None => self.message = Some(fragment),
+            None => {
+                fragment.tags.extend(self.msgid.take());
+                self.message = Some(fragment);
+            }
             Some(message) => {
                 let Cmd::PRIVMSG { msg: body, .. } = &mut message.cmd else {
                     unreachable!()
