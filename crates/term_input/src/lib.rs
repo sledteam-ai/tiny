@@ -1,9 +1,11 @@
 #![allow(clippy::new_without_default, clippy::collapsible_match)]
 
-//! Interprets the terminal events we care about (keyboard input).
+//! Interprets keyboard and mouse input from the terminal.
 //!
 //! Keyboard events are read from `stdin`. We look for byte strings of key combinations that we
 //! care about. E.g. Alt-arrow keys, C-w etc.
+
+mod mouse;
 
 #[cfg(test)]
 mod tests;
@@ -91,7 +93,7 @@ pub enum Event {
     // implementing it.
     // FocusGained,
     // FocusLost,
-    /// An unknown sequence of bytes (probably for a key combination that we don't care about).
+    /// An unsupported terminal input sequence.
     Unknown(Vec<u8>),
 }
 
@@ -215,8 +217,6 @@ byte_seq_parser! {
     [28] => Key::Ctrl('\\'),
     [29] => Key::Ctrl(']'),
     [31] => Key::Ctrl('/'),
-    [27, 79, 65, 27, 79, 65, 27, 79, 65] => Key::MouseWheelUp,
-    [27, 79, 66, 27, 79, 66, 27, 79, 66] => Key::MouseWheelDown,
 }
 
 // static XTERM_FOCUS_GAINED: [u8; 3] = [27, 91, 73];
@@ -287,14 +287,17 @@ impl Input {
                     buf_slice = &buf_slice[used..];
                     self.evs.push_back(ev);
                 }
+                None if mouse::has_report_prefix(buf_slice) => break,
                 None => {
                     self.evs.push_back(Event::Unknown(buf_slice.to_owned()));
+                    buf_slice = &[];
                     break;
                 }
             }
         }
 
-        self.buf.clear();
+        let parsed = self.buf.len() - buf_slice.len();
+        self.buf.drain(..parsed);
     }
 }
 
@@ -414,6 +417,10 @@ fn parse_chars(buf: &[u8]) -> Option<(Event, usize)> {
 
 fn parse_key_comb(buf: &[u8]) -> Option<(Event, usize)> {
     debug_assert!(!buf.is_empty());
+
+    if mouse::has_report_prefix(buf) {
+        return mouse::parse_report(buf);
+    }
 
     if let Some((key, used)) = parse_key_bytes(buf) {
         return Some((Event::Key(key), used));

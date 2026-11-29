@@ -15,6 +15,10 @@ use unicode_width::UnicodeWidthChar;
 // FIXME: Colors are actually (u8, u8) for (style, ansi color)
 // FIXME: Use enter_ca_mode(smcup)/exit_ca_mode(rmcup) from terminfo
 
+// Report mouse buttons (including the wheel) using SGR coordinates.
+const ENABLE_MOUSE: &[u8] = b"\x1b[?1006h\x1b[?1000h";
+const DISABLE_MOUSE: &[u8] = b"\x1b[?1000l\x1b[?1006l";
+
 pub const TB_DEFAULT: u16 = 0x0000;
 
 // Each attribute is a distinct bit after the low byte, so attributes can be manipulated with
@@ -111,6 +115,7 @@ impl Termbox {
         // We don't use termion's into_raw_mode() because it doesn't let us do
         // tcsetattr(tty, TCSAFLUSH, ...)
         let mut tty = termion::get_tty()?;
+        let (term_width, term_height) = termion::terminal_size()?;
         // Basically just into_raw_mode() or cfmakeraw(), but we do it manually to set TCSAFLUSH
         let mut old_term: libc::termios = unsafe { std::mem::zeroed() };
         unsafe {
@@ -141,10 +146,10 @@ impl Termbox {
         unsafe { libc::tcsetattr(libc::STDOUT_FILENO, libc::TCSAFLUSH, &new_term) };
         // T_ENTER_CA for xterm
         tty.write_all(b"\x1b[?1049h").unwrap();
+        tty.write_all(ENABLE_MOUSE).unwrap();
 
         // Done with setting terminal attributes
 
-        let (term_width, term_height) = termion::terminal_size()?;
         let clear_fg = 0;
         let clear_bg = 0;
         let mut back_buffer = CellBuf::new(term_width, term_height);
@@ -211,7 +216,6 @@ impl Termbox {
     // HACKY
     pub fn suspend(&mut self) {
         self.flip_terms();
-        self.old_tty = self.tty.take();
 
         self.output_buffer
             .extend_from_slice(termion::cursor::Show.as_ref());
@@ -219,10 +223,12 @@ impl Termbox {
             .extend_from_slice(termion::style::Reset.as_ref());
         self.output_buffer
             .extend_from_slice(termion::clear::All.as_ref());
+        self.output_buffer.extend_from_slice(DISABLE_MOUSE);
         // T_EXIT_CA for xterm
         self.output_buffer.extend_from_slice(b"\x1b[?1049l");
 
         self.flush_output_buffer();
+        self.old_tty = self.tty.take();
     }
 
     // HACKY
@@ -233,6 +239,7 @@ impl Termbox {
         // T_ENTER_CA for xterm
         if let Some(ref mut tty) = self.tty {
             tty.write_all(b"\x1b[?1049h").unwrap();
+            tty.write_all(ENABLE_MOUSE).unwrap();
         }
 
         self.buffer_size_change_request = true;
@@ -519,6 +526,7 @@ impl Drop for Termbox {
             .extend_from_slice(termion::style::Reset.as_ref());
         self.output_buffer
             .extend_from_slice(termion::clear::All.as_ref());
+        self.output_buffer.extend_from_slice(DISABLE_MOUSE);
         // T_EXIT_CA for xterm
         self.output_buffer.extend_from_slice(b"\x1b[?1049l");
         if self.clear_terminal_on_drop {
