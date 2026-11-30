@@ -148,6 +148,12 @@ fn send_composition(
         };
         for fragment in client.split_privmsg(extra_len, msg) {
             client.privmsg(msg_target, fragment, is_action);
+            if display == "mushbot: beep" {
+                crate::irc_chat::trace_first_run_reply(format_args!(
+                    "request_queued target={msg_target} address={} server_echo={echo_message}",
+                    fragment.split_once(':').map_or("", |(address, _)| address)
+                ));
+            }
             if !echo_message && line == display {
                 ui.add_privmsg(
                     &client.get_nick(),

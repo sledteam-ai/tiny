@@ -31,6 +31,12 @@ pub(crate) fn show(
         Pfx::Server(server) => server,
         Pfx::User { nick, .. } | Pfx::Ambiguous(nick) => nick,
     };
+    let trace_bop = msg == "bop" && !is_notice;
+    if trace_bop {
+        trace_first_run_reply(format_args!(
+            "reply_received sender={sender} target={target:?} msgid={msgid:?}"
+        ));
+    }
     let own = !matches!(prefix, Pfx::Server(_)) && sender.eq_ignore_ascii_case(&nick);
     if let wire::MsgTarget::User(target) = &target {
         if sender.eq_ignore_ascii_case(crate::sledserv::NICK)
@@ -67,6 +73,9 @@ pub(crate) fn show(
         && let Some(id) = msgid.filter(|id| crate::sledteam_session::is_canonical_ulid(id))
         && ui.has_channel_message(serv, chan, id)
     {
+        if trace_bop {
+            trace_first_run_reply(format_args!("reply_already_present msgid={id}"));
+        }
         return;
     }
 
@@ -142,6 +151,9 @@ pub(crate) fn show(
         ui.add_conversation(sender, &text, ts, &target, highlight, is_action, msgid);
     }
     ui.set_tab_style(style, &target);
+    if trace_bop {
+        trace_first_run_reply(format_args!("reply_added msgid={msgid:?}"));
+    }
 }
 
 pub(crate) fn outgoing_user_target<'a>(serv: &'a str, nick: &'a str) -> MsgTarget<'a> {
@@ -201,5 +213,22 @@ mod tests {
             timestamp(Some(&id), true).to_timespec(),
             time::Timespec::new(1_800_000_000, 123_000_000)
         );
+    }
+}
+
+
+// Temporary diagnostic markers for the installed first-run journey.
+pub(crate) fn trace_first_run_reply(event: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    if let Some(dir) = std::env::var_os("SLED_FIRST_RUN_REPLY_TRACE")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::path::Path::new(&dir).join("reply-tiny.log"))
+    {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let _ = writeln!(file, "{} {}", now.as_micros(), event);
     }
 }
