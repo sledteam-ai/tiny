@@ -427,11 +427,8 @@ fn handle_input_ev(
 ) {
     use libtiny_common::Event::*;
     match ev {
-        TerrainExpand {
-            invocation,
-            expedition,
-        } => {
-            terrain_browser::expand(ui, clients, invocation, expedition);
+        Terrain { invocation, action } => {
+            terrain_browser::act(ui, clients, invocation, action);
         }
         OlderHistory { source } => crate::history::request_older(ui, clients, &source),
         Quit { msg } => {

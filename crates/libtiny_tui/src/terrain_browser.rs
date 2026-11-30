@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use libtiny_common::TerrainAction;
 use serde::Deserialize;
 use term_input::{Arrow, Key};
 use termbox_simple::{TB_BOLD, TB_UNDERLINE, Termbox};
@@ -31,6 +32,8 @@ pub(crate) struct Browser {
     pending: HashSet<String>,
     branch_errors: HashMap<String, String>,
     selection: String,
+    opening: Option<String>,
+    access_error: Option<String>,
     top: usize,
 }
 
@@ -51,6 +54,8 @@ impl Browser {
             pending: HashSet::new(),
             branch_errors: HashMap::new(),
             selection: String::new(),
+            opening: None,
+            access_error: None,
             top: 0,
         }
     }
@@ -105,6 +110,9 @@ impl Browser {
     }
 
     pub(crate) fn disconnected(&mut self, message: &str) {
+        if self.opening.take().is_some() {
+            self.access_error = Some(message.to_owned());
+        }
         if self.inventory.is_none() {
             self.error = Some(message.to_owned());
         }
@@ -114,8 +122,19 @@ impl Browser {
         }
     }
 
-    // Returns the identity of the unloaded Expedition to request, if any.
-    pub(crate) fn key(&mut self, key: Key) -> Option<String> {
+    pub(crate) fn action_send_failed(&mut self, action: TerrainAction) {
+        match action {
+            TerrainAction::Expand { expedition } => {
+                self.set_subtree(&expedition, Err("Unable to request Terrain.".into()));
+            }
+            TerrainAction::Open { .. } => {
+                self.opening = None;
+                self.access_error = Some("Unable to request conversation access.".into());
+            }
+        }
+    }
+
+    pub(crate) fn key(&mut self, key: Key) -> Option<TerrainAction> {
         let rows = self.rows();
         let index = rows
             .iter()
@@ -149,8 +168,16 @@ impl Browser {
                 }
                 if unloaded && self.pending.insert(self.selection.clone()) {
                     self.branch_errors.remove(&self.selection);
-                    return Some(self.selection.clone());
+                    return Some(TerrainAction::Expand {
+                        expedition: self.selection.clone(),
+                    });
                 }
+            }
+            Key::Char('\r') if self.opening.is_none() => {
+                let tract = self.selection.clone();
+                self.opening = Some(tract.clone());
+                self.access_error = None;
+                return Some(TerrainAction::Open { tract });
             }
             _ => {}
         }
@@ -214,7 +241,36 @@ impl Browser {
         let x = pos_x + inset;
         let y = pos_y + inset;
         let columns = width - 2 * inset;
-        let capacity = (height - 2 * inset) as usize;
+        let mut capacity = height - 2 * inset;
+        if capacity > 1 {
+            capacity -= 1;
+            let footer = y + capacity;
+            fill_row(tb, x, footer, columns, style.fg, style.bg);
+            draw_text(
+                tb,
+                x,
+                footer,
+                columns,
+                "Enter open ↑↓ select ←→ fold Esc close",
+                style.fg,
+                style.bg,
+            );
+        }
+        let status = if self.opening.is_some() {
+            Some("Opening conversation…")
+        } else {
+            self.access_error.as_deref()
+        };
+        if let Some(status) = status {
+            let status_y = y + (capacity - 1).max(0);
+            fill_row(tb, x, status_y, columns, style.fg, style.bg);
+            draw_text(tb, x, status_y, columns, status, style.fg, style.bg);
+            capacity -= 1;
+        }
+        let capacity = capacity as usize;
+        if capacity == 0 {
+            return;
+        }
         let rows = self.rows();
         if rows.is_empty() {
             let text = self
@@ -375,6 +431,45 @@ impl crate::TUI {
         let tui = tui.borrow();
         let browser = tui.terrain_browser.as_ref()?;
         (browser.invocation == invocation).then(|| browser.server.clone())
+    }
+
+    pub fn terrain_access_server(&self, invocation: &str, tract: &str) -> Option<String> {
+        let tui = self.inner.upgrade()?;
+        let tui = tui.borrow();
+        let browser = tui.terrain_browser.as_ref()?;
+        (browser.invocation == invocation && browser.opening.as_deref() == Some(tract))
+            .then(|| browser.server.clone())
+    }
+
+    /// Complete the current access action. Success authorizes IRC tab focus.
+    pub fn finish_terrain_access(
+        &self,
+        invocation: &str,
+        tract: &str,
+        result: Result<(), String>,
+    ) -> bool {
+        let Some(tui) = self.inner.upgrade() else {
+            return false;
+        };
+        let mut tui = tui.borrow_mut();
+        let Some(browser) = &mut tui.terrain_browser else {
+            return false;
+        };
+        if browser.invocation != invocation || browser.opening.as_deref() != Some(tract) {
+            return false;
+        }
+        match result {
+            Ok(()) => {
+                tui.terrain_browser = None;
+                true
+            }
+            Err(error) => {
+                browser.opening = None;
+                browser.access_error = Some(error);
+                tui.draw();
+                false
+            }
+        }
     }
 
     pub fn terrain_inventory(&self, invocation: &str, result: Result<TerrainInventory, String>) {

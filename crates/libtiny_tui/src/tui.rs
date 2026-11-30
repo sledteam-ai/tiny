@@ -21,7 +21,7 @@ use crate::notifier::Notifier;
 use crate::tab::{Tab, tab_style};
 use crate::widget::WidgetRet;
 
-use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget, TabStyle};
+use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget, TabStyle, TerrainAction};
 use term_input::{Event, Key};
 use termbox_simple::{CellBuf, Termbox};
 
@@ -54,9 +54,9 @@ pub(crate) enum TUIRet {
         from: MsgSource,
     },
     OlderHistory(MsgSource),
-    TerrainExpand {
+    Terrain {
         invocation: String,
-        expedition: String,
+        action: TerrainAction,
     },
 }
 
@@ -594,9 +594,9 @@ impl TUI {
                     self.terrain_browser = None;
                     None
                 }
-                Event::Key(key) => browser.key(key).map(|expedition| TUIRet::TerrainExpand {
+                Event::Key(key) => browser.key(key).map(|action| TUIRet::Terrain {
                     invocation: browser.invocation.clone(),
-                    expedition,
+                    action,
                 }),
                 _ => None,
             };

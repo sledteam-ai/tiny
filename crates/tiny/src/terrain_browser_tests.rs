@@ -75,9 +75,9 @@ fn take_request(client: &WireClient, command: &str) -> Value {
 }
 
 fn send_expansion(ui: &UI, client: &WireClient, event: libtiny_common::Event) -> Value {
-    let libtiny_common::Event::TerrainExpand {
+    let libtiny_common::Event::Terrain {
         invocation,
-        expedition,
+        action: TerrainAction::Expand { expedition },
     } = event
     else {
         panic!("expected Terrain expansion, got {event:?}")

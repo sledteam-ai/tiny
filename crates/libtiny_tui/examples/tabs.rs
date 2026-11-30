@@ -64,7 +64,7 @@ async fn ui_task(ui: TUI, rcv_ev: mpsc::Receiver<Event>) {
 fn handle_input_ev(ui: &TUI, ev: Event) {
     use libtiny_common::Event::*;
     match ev {
-        TerrainExpand { .. } => {}
+        Terrain { .. } => {}
         Cmd { cmd, source } => {
             if cmd == "close" {
                 match source {

@@ -89,7 +89,7 @@ async fn ui_task(ui: TUI, rcv_ev: mpsc::Receiver<Event>, mut abort: mpsc::Sender
 fn handle_input_ev(ui: &TUI, ev: Event, abort: &mut mpsc::Sender<()>) {
     use libtiny_common::Event::*;
     match ev {
-        TerrainExpand { .. } => {}
+        Terrain { .. } => {}
         Cmd { cmd, .. } => {
             let words: Vec<&str> = cmd.split_whitespace().collect();
             if words.len() == 2 && words[0] == "nick" {

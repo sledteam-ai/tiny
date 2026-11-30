@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use libtiny_common::MsgSource;
+use libtiny_common::{MsgSource, TerrainAction};
 use libtiny_tui::{TerrainInventory, TerrainNode};
 use serde::Deserialize;
 use serde_yaml::Value;
@@ -45,19 +45,46 @@ pub(crate) fn open(ui: &UI, client: Option<&dyn Client>, origin: MsgSource) {
     );
 }
 
-pub(super) fn expand(
+pub(super) fn act(
     ui: &UI,
     clients: &[libtiny_client::Client],
     invocation: String,
-    expedition: String,
+    action: TerrainAction,
 ) {
-    let Some(serv) = ui.ui.terrain_browser_server(&invocation) else {
+    let server = match &action {
+        TerrainAction::Expand { .. } => ui.ui.terrain_browser_server(&invocation),
+        TerrainAction::Open { tract } => ui.ui.terrain_access_server(&invocation, tract),
+    };
+    let Some(serv) = server else {
         return;
     };
-    let client = clients.iter().find(|client| client.get_serv_name() == serv);
+    let client = clients
+        .iter()
+        .find(|client| client.get_serv_name() == serv)
+        .map(|client| client as &dyn Client);
+    match action {
+        TerrainAction::Expand { expedition } => expand(ui, client, serv, invocation, expedition),
+        TerrainAction::Open { tract } => {
+            let tui = ui.ui.clone();
+            // Nodes have already been validated when their correlated replies were applied.
+            crate::joins::access_canonical(ui, client, &serv, &tract, {
+                let tract = tract.clone();
+                move |result| tui.finish_terrain_access(&invocation, &tract, result)
+            });
+        }
+    }
+}
+
+fn expand(
+    ui: &UI,
+    client: Option<&dyn Client>,
+    serv: String,
+    invocation: String,
+    expedition: String,
+) {
     send(
         ui,
-        client.map(|client| client as &dyn Client),
+        client,
         MsgSource::Serv { serv },
         ulid::Ulid::new().to_string(),
         BrowserRequest {
@@ -187,3 +214,7 @@ fn valid_occupancy(inventory: &TerrainInventory) -> bool {
 #[cfg(test)]
 #[path = "terrain_browser_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "terrain_access_tests.rs"]
+mod access_tests;

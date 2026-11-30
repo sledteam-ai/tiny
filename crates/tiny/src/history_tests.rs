@@ -18,11 +18,11 @@ use tokio::{
 
 use crate::{conn, joins, sledteam_session::SledteamSession, ui::UI};
 
-const SERV: &str = "127.0.0.1";
+pub(crate) const SERV: &str = "127.0.0.1";
 const A: &str = "#01J00000000000000000000001";
 const B: &str = "#01J00000000000000000000002";
 const UNKNOWN: &str = "#01J00000000000000000000003";
-const ME: &str = "role-01J000000000000000000000A0";
+pub(crate) const ME: &str = "role-01J000000000000000000000A0";
 const PEER: &str = "role-01J000000000000000000000A1";
 const FIRST: &str = "01J00000000000000000000011";
 const OVERLAP: &str = "01J00000000000000000000012";
@@ -30,14 +30,14 @@ const MULTILINE: &str = "01J00000000000000000000013";
 const MIDDLE: &str = "01J00000000000000000000015";
 const LAST: &str = "01J00000000000000000000014";
 const WAIT: Duration = Duration::from_secs(3);
-const WIDTH: u16 = 100;
+pub(crate) const WIDTH: u16 = 100;
 const HEIGHT: u16 = 18;
 const CAPABILITIES: &str = "batch draft/multiline=max-bytes=16384,max-lines=64 message-tags server-time draft/chathistory echo-message";
 
-struct Fixture {
-    ui: UI,
-    tui: TUI,
-    client: Client,
+pub(crate) struct Fixture {
+    pub(crate) ui: UI,
+    pub(crate) tui: TUI,
+    pub(crate) client: Client,
     read: Lines<BufReader<OwnedReadHalf>>,
     write: OwnedWriteHalf,
     input: mpsc::Sender<term_input::Event>,
@@ -45,7 +45,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn connect(capabilities: &str) -> Self {
+    pub(crate) async fn connect(capabilities: &str) -> Self {
         let listener = TcpListener::bind((SERV, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (input, rcv_input) = mpsc::channel(10);
@@ -142,7 +142,7 @@ impl Fixture {
         fixture
     }
 
-    async fn until(&mut self, predicate: impl Fn(&str) -> bool) -> String {
+    pub(crate) async fn until(&mut self, predicate: impl Fn(&str) -> bool) -> String {
         timeout(WAIT, async {
             loop {
                 let line = self.read.next_line().await.unwrap().unwrap();
@@ -155,7 +155,7 @@ impl Fixture {
         .expect("expected IRC command")
     }
 
-    async fn send(&mut self, lines: &[impl AsRef<str>]) {
+    pub(crate) async fn send(&mut self, lines: &[impl AsRef<str>]) {
         for line in lines {
             self.write
                 .write_all(format!("{}\r\n", line.as_ref()).as_bytes())
@@ -164,7 +164,7 @@ impl Fixture {
         }
     }
 
-    async fn join(&mut self, channel: &str) {
+    pub(crate) async fn join(&mut self, channel: &str) {
         self.send(&[format!(":{ME}!u@h JOIN {channel}")]).await;
     }
 
@@ -181,7 +181,7 @@ impl Fixture {
         );
     }
 
-    async fn scroll(&self, key: term_input::Key) {
+    pub(crate) async fn scroll(&self, key: term_input::Key) {
         self.input.send(term_input::Event::Key(key)).await.unwrap();
     }
 
@@ -198,7 +198,7 @@ impl Fixture {
         self.ui.draw();
     }
 
-    fn screen(&self) -> String {
+    pub(crate) fn screen(&self) -> String {
         buffer_str(&self.tui.get_front_buffer(), WIDTH, HEIGHT)
     }
 
@@ -223,7 +223,7 @@ impl Drop for Fixture {
     }
 }
 
-fn run(test: impl Future<Output = ()>) {
+pub(crate) fn run(test: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -233,7 +233,7 @@ fn run(test: impl Future<Output = ()>) {
         .unwrap();
 }
 
-async fn wait_for(predicate: impl Fn() -> bool) {
+pub(crate) async fn wait_for(predicate: impl Fn() -> bool) {
     timeout(WAIT, async {
         while !predicate() {
             tokio::task::yield_now().await;

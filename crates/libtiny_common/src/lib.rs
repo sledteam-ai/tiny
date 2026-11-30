@@ -258,12 +258,18 @@ pub enum TabStyle {
     Highlight,
 }
 
+#[derive(Debug)]
+pub enum TerrainAction {
+    Expand { expedition: String },
+    Open { tract: String },
+}
+
 /// UI events.
 #[derive(Debug)]
 pub enum Event {
-    TerrainExpand {
+    Terrain {
         invocation: String,
-        expedition: String,
+        action: TerrainAction,
     },
     OlderHistory {
         source: MsgSource,

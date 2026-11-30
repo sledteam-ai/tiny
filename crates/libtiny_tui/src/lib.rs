@@ -235,26 +235,13 @@ async fn input_handler<S>(
                             .unwrap();
                     }
 
-                    Some(TUIRet::TerrainExpand {
-                        invocation,
-                        expedition,
-                    }) => {
-                        if let Err(error) = snd_ev.try_send(Event::TerrainExpand {
-                            invocation,
-                            expedition,
-                        }) && let Event::TerrainExpand {
-                            invocation,
-                            expedition,
-                        } = error.into_inner()
+                    Some(TUIRet::Terrain { invocation, action }) => {
+                        if let Err(error) = snd_ev.try_send(Event::Terrain { invocation, action })
+                            && let Event::Terrain { invocation, action } = error.into_inner()
+                            && let Some(browser) = &mut tui.borrow_mut().terrain_browser
+                            && browser.invocation == invocation
                         {
-                            if let Some(browser) = &mut tui.borrow_mut().terrain_browser
-                                && browser.invocation == invocation
-                            {
-                                browser.set_subtree(
-                                    &expedition,
-                                    Err("Unable to request Terrain.".into()),
-                                );
-                            }
+                            browser.action_send_failed(action);
                         }
                     }
                     Some(TUIRet::OlderHistory(source)) => {

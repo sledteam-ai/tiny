@@ -23,7 +23,7 @@ fn press(tui: &mut TUI, key: Key) -> Option<TUIRet> {
 
 #[test]
 fn tree_merges_roots_sorts_siblings_and_keeps_occupancy_distinct_from_selection() {
-    let mut tui = TUI::new_test(40, 8);
+    let mut tui = TUI::new_test(40, 9);
     let mut browser = Browser::new("invocation".into(), "test".into());
     browser.set_inventory(Ok(TerrainInventory {
         roots: vec![
@@ -42,7 +42,7 @@ fn tree_merges_roots_sorts_siblings_and_keeps_occupancy_distinct_from_selection(
     tui.terrain_browser = Some(browser);
     tui.draw();
     let buffer = tui.get_front_buffer();
-    let text = buffer_str(&buffer, 40, 8);
+    let text = buffer_str(&buffer, 40, 9);
     assert!(text.contains("│▾ alpha"), "{text}");
     assert!(text.contains("│  ▸ Backlog"), "{text}");
     assert!(text.contains("│  ▾ Progress"), "{text}");
@@ -73,7 +73,7 @@ fn tree_merges_roots_sorts_siblings_and_keeps_occupancy_distinct_from_selection(
     assert_eq!(buffer.cells[3 * 40 + 5].bg, expedition.bg);
     assert!(press(&mut tui, Key::Arrow(Arrow::Right)).is_none());
     tui.draw();
-    assert!(buffer_str(&tui.get_front_buffer(), 40, 8).contains("Stored work"));
+    assert!(buffer_str(&tui.get_front_buffer(), 40, 9).contains("Stored work"));
     press(&mut tui, Key::Arrow(Arrow::Left));
     press(&mut tui, Key::Arrow(Arrow::Left));
     let browser = tui.terrain_browser.as_ref().unwrap();
@@ -101,7 +101,7 @@ fn lazy_expansion_is_cached_and_the_viewport_tracks_selection_on_resize() {
     assert!(text.contains("Camp 7"));
     assert!(!text.contains("Camp 0"));
     assert!(matches!(press(&mut tui, Key::Arrow(Arrow::Right)),
-        Some(TUIRet::TerrainExpand { invocation, expedition }) if invocation == "session" && expedition == "Camp 7"
+        Some(TUIRet::Terrain { invocation, action: TerrainAction::Expand { expedition } }) if invocation == "session" && expedition == "Camp 7"
     ));
     press(&mut tui, Key::Arrow(Arrow::Left));
     assert!(press(&mut tui, Key::Arrow(Arrow::Right)).is_none());
@@ -132,6 +132,8 @@ fn lazy_expansion_is_cached_and_the_viewport_tracks_selection_on_resize() {
 #[test]
 fn dismissal_restores_tab_scrollback_and_composer_draft() {
     let mut tui = TUI::new_test(45, 12);
+    let sledteam_keys = serde_yaml::from_str("alt_left: tab_prev\nalt_right: tab_next").unwrap();
+    tui.load_key_map(&sledteam_keys);
     tui.new_server_tab("test", None);
     tui.new_server_tab("other", None);
     tui.next_tab();
@@ -179,4 +181,9 @@ fn dismissal_restores_tab_scrollback_and_composer_draft() {
         press(&mut tui, Key::Tab),
         Some(TUIRet::Lines { lines, .. }) if lines == ["first draft", "second draft"]
     ));
+
+    press(&mut tui, Key::AltArrow(Arrow::Right));
+    assert_eq!(tui.current_tab().serv_name(), "other");
+    press(&mut tui, Key::AltArrow(Arrow::Left));
+    assert_eq!(tui.current_tab().serv_name(), "test");
 }
