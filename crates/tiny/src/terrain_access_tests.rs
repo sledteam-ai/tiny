@@ -7,6 +7,7 @@ use term_input::{Arrow, Key};
 use termbox_simple::TB_BOLD;
 
 use crate::history_tests::{Fixture, ME, SERV, WIDTH, run, wait_for};
+use crate::sledteam_session::SledteamSession;
 
 use super::INVENTORY_COMMAND;
 
@@ -16,6 +17,7 @@ const ORDINARY: &str = "01J00000000000000000000022";
 const STANDALONE: &str = "01J00000000000000000000023";
 const ACTIVE_SPAN: &str = "01J00000000000000000000024";
 const SPAN: &str = "01J00000000000000000000025";
+const REMOTE: &str = "01J00000000000000000000026";
 const ENTER: Key = Key::Char('\r');
 const UP: Key = Key::Arrow(Arrow::Up);
 const DOWN: Key = Key::Arrow(Arrow::Down);
@@ -26,7 +28,7 @@ fn inventory() -> Value {
     json!({
         "roots": [
             {"ulid": STANDALONE, "name": "Standalone", "children": []},
-            {"ulid": EXPEDITION, "name": "Expedition", "children": [
+            {"ulid": EXPEDITION, "name": "Expedition", "channel_label": "camp", "children": [
                 {"ulid": ORDINARY, "name": "Twin Trail", "children": []},
                 {"ulid": OCCUPIED, "name": "Twin Trail", "children": [
                     {"ulid": ACTIVE_SPAN, "name": "Active Span", "children": []},
@@ -45,6 +47,10 @@ async fn keys(fixture: &Fixture, keys: &[Key]) {
 }
 
 async fn open_browser(fixture: &mut Fixture) {
+    browse(fixture, inventory(), "Existing Span").await;
+}
+
+async fn browse(fixture: &mut Fixture, data: Value, visible_name: &str) {
     for ch in "/ets".chars() {
         fixture.scroll(Key::Char(ch)).await;
     }
@@ -59,12 +65,12 @@ async fn open_browser(fixture: &mut Fixture) {
         "request_id": request["request_id"],
         "command": INVENTORY_COMMAND,
         "status": "ok",
-        "data": inventory()
+        "data": data
     });
     fixture
         .send(&[format!(":SledServ!sled@localhost PRIVMSG {ME} :{response}")])
         .await;
-    wait_for(|| fixture.screen().contains("Existing Span")).await;
+    wait_for(|| fixture.screen().contains(visible_name)).await;
 }
 
 fn channel(id: &str) -> String {
@@ -89,11 +95,27 @@ async fn expect_join(fixture: &mut Fixture, id: &str) {
     );
 }
 
+fn tabs(fixture: &Fixture) -> String {
+    fixture.screen().lines().last().unwrap().to_owned()
+}
+
+async fn expect_conversation(fixture: &Fixture, id: &str, label: &str) {
+    wait_for(|| {
+        current(fixture, id)
+            && !fixture.screen().contains("Esc close")
+            && tabs(fixture).contains(label)
+    })
+    .await;
+    assert!(!tabs(fixture).contains(id));
+    assert!(fixture.ui.is_terrain(SERV, ChanNameRef::new(&channel(id))));
+}
+
 fn assert_occupancy(fixture: &Fixture) {
     let buffer = fixture.tui.get_front_buffer();
-    let bold: Vec<_> = buffer
-        .cells
-        .chunks_exact(WIDTH as usize)
+    let rows = buffer.cells.chunks_exact(WIDTH as usize);
+    let dialog_rows = rows.len() - 1;
+    let bold: Vec<_> = rows
+        .take(dialog_rows)
         .filter_map(|row| {
             let text: String = row.iter().map(|cell| cell.ch).collect();
             let index = text.find("Twin Trail")?;
@@ -112,11 +134,11 @@ fn opens_each_tract_by_id_and_keeps_other_conversations_and_occupancy() {
             wait_for(|| current(&fixture, id)).await;
         }
 
-        for (id, selection) in [
-            (EXPEDITION, &[UP][..]),
-            (ORDINARY, &[LEFT, DOWN][..]),
-            (STANDALONE, &[DOWN, DOWN, DOWN, DOWN][..]),
-            (SPAN, &[DOWN, DOWN][..]),
+        for (id, label, selection) in [
+            (EXPEDITION, "camp", &[UP][..]),
+            (ORDINARY, "Twin Trail", &[LEFT, DOWN][..]),
+            (STANDALONE, "Standalone", &[DOWN, DOWN, DOWN, DOWN][..]),
+            (SPAN, "Existing Span", &[DOWN, DOWN][..]),
         ] {
             open_browser(&mut fixture).await;
             let screen = fixture.screen();
@@ -128,14 +150,26 @@ fn opens_each_tract_by_id_and_keeps_other_conversations_and_occupancy() {
             wait_for(|| fixture.screen().contains("Opening conversation")).await;
             assert!(!current(&fixture, id));
             fixture.join(&channel(id)).await;
-            wait_for(|| current(&fixture, id) && !fixture.screen().contains("Esc close")).await;
+            expect_conversation(&fixture, id, label).await;
             expect_quiet(&mut fixture).await;
         }
 
+        // This conversation was joined before its label was known.
+        open_browser(&mut fixture).await;
+        keys(&fixture, &[ENTER]).await;
+        expect_conversation(&fixture, OCCUPIED, "Twin Trail").await;
+        assert_eq!(tabs(&fixture).matches("Twin Trail").count(), 2);
+        expect_quiet(&mut fixture).await;
+
         open_browser(&mut fixture).await;
         keys(&fixture, &[LEFT, DOWN, ENTER]).await;
-        wait_for(|| current(&fixture, ORDINARY) && !fixture.screen().contains("Esc close")).await;
+        expect_conversation(&fixture, ORDINARY, "Twin Trail").await;
         expect_quiet(&mut fixture).await;
+        keys(&fixture, &[Key::Char('x'), ENTER]).await;
+        assert_eq!(
+            fixture.until(|_| true).await,
+            format!("PRIVMSG {} :x", channel(ORDINARY))
+        );
 
         // Tab order also detects duplicate tabs and proves the original conversations survived.
         for id in [EXPEDITION, ACTIVE_SPAN, OCCUPIED] {
@@ -157,6 +191,73 @@ fn opens_each_tract_by_id_and_keeps_other_conversations_and_occupancy() {
         wait_for(|| !fixture.screen().contains("Esc close")).await;
         assert!(current(&fixture, SPAN));
         expect_quiet(&mut fixture).await;
+    });
+}
+
+#[test]
+fn browser_preserves_first_run_and_restored_camp_when_opening_an_unoccupied_expedition() {
+    run(async {
+        for initial in [true, false] {
+            let mut snapshot = json!({
+                "schema_version": 2,
+                "musher_nick": ME,
+                "participants": {ME: "operator"},
+                "terrain": [
+                    {"channel": channel(EXPEDITION), "kind": "expedition", "label": "camp"},
+                    {"channel": channel(OCCUPIED), "kind": "trail", "label": "Launch Trail"}
+                ]
+            });
+            if initial {
+                snapshot["initial_camp_hint"] = json!(channel(EXPEDITION));
+            }
+            let session = SledteamSession::parse(&snapshot.to_string()).unwrap();
+            let mut fixture = Fixture::connect_with_autojoin(session).await;
+            fixture
+                .send(&[format!(":test 376 {ME} :End of MOTD")])
+                .await;
+            assert_eq!(
+                fixture.until(|_| true).await,
+                format!("JOIN {},{}", channel(EXPEDITION), channel(OCCUPIED))
+            );
+            for (id, label) in [(EXPEDITION, "camp"), (OCCUPIED, "Launch Trail")] {
+                fixture.join(&channel(id)).await;
+                expect_conversation(&fixture, id, label).await;
+            }
+
+            let data = json!({
+                "roots": [
+                    {"ulid": EXPEDITION, "name": "Anno", "channel_label": "camp", "children": [
+                        {"ulid": OCCUPIED, "name": "Launch Trail", "children": []}
+                    ]},
+                    {"ulid": REMOTE, "name": "Remote Expedition", "children": null}
+                ],
+                "occupied": [EXPEDITION, OCCUPIED]
+            });
+            browse(&mut fixture, data.clone(), "Remote Expedition").await;
+            keys(&fixture, &[UP, ENTER]).await;
+            expect_conversation(&fixture, EXPEDITION, "camp").await;
+            assert!(!tabs(&fixture).contains("Anno"));
+            assert!(tabs(&fixture).contains("Launch Trail"));
+            expect_quiet(&mut fixture).await;
+
+            browse(&mut fixture, data, "Remote Expedition").await;
+            keys(&fixture, &[DOWN, ENTER]).await;
+            expect_join(&mut fixture, REMOTE).await;
+            fixture.join(&channel(REMOTE)).await;
+            expect_conversation(&fixture, REMOTE, "Remote Expedition").await;
+            assert_eq!(tabs(&fixture).matches("camp").count(), 1);
+            for (key, id, label) in [
+                (Key::Ctrl('p'), OCCUPIED, "Launch Trail"),
+                (Key::Ctrl('p'), EXPEDITION, "camp"),
+                (Key::Ctrl('n'), OCCUPIED, "Launch Trail"),
+                (Key::Ctrl('n'), REMOTE, "Remote Expedition"),
+            ] {
+                fixture.scroll(key).await;
+                expect_conversation(&fixture, id, label).await;
+                assert_eq!(tabs(&fixture).matches("camp").count(), 1);
+            }
+            expect_quiet(&mut fixture).await;
+        }
     });
 }
 

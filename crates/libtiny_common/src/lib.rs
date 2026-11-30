@@ -261,7 +261,7 @@ pub enum TabStyle {
 #[derive(Debug)]
 pub enum TerrainAction {
     Expand { expedition: String },
-    Open { tract: String },
+    Open { tract: String, label: String },
 }
 
 /// UI events.

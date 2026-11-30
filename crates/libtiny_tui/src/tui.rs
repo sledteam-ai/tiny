@@ -18,7 +18,7 @@ use crate::messaging::{MessagingUI, Timestamp};
 use crate::msg_area::Layout;
 use crate::navigation_dialog;
 use crate::notifier::Notifier;
-use crate::tab::{Tab, tab_style};
+use crate::tab::{Tab, tab_style, tab_switch_key};
 use crate::widget::WidgetRet;
 
 use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget, TabStyle, TerrainAction};
@@ -419,41 +419,7 @@ impl TUI {
             MsgSource::User { nick, .. } => nick.to_owned(),
         });
 
-        let switch = {
-            // Maps a switch key to number of times it's used
-            let mut switch_keys: HashMap<char, u16> = HashMap::with_capacity(self.tabs.len());
-
-            for tab in self.tabs.iter().filter(|tab| tab.is_visible()) {
-                if let Some(key) = tab.switch {
-                    *switch_keys.entry(key).or_default() += 1;
-                }
-            }
-
-            // From the characters in tab name, find the one that is used the least
-            let mut new_tab_switch_char: Option<(char, u16)> = None;
-            for ch in visible_name.chars() {
-                if !ch.is_alphabetic() {
-                    continue;
-                }
-                match switch_keys.get(&ch).copied() {
-                    None => {
-                        new_tab_switch_char = Some((ch, 0));
-                        break;
-                    }
-                    Some(n_uses) => match new_tab_switch_char {
-                        None => {
-                            new_tab_switch_char = Some((ch, n_uses));
-                        }
-                        Some((_, new_tab_switch_char_n_uses)) => {
-                            if new_tab_switch_char_n_uses > n_uses {
-                                new_tab_switch_char = Some((ch, n_uses));
-                            }
-                        }
-                    },
-                }
-            }
-            new_tab_switch_char.map(|(ch, _)| ch)
-        };
+        let switch = tab_switch_key(&visible_name, self.tabs.iter());
 
         self.tabs.insert(
             idx,
@@ -516,7 +482,7 @@ impl TUI {
                 self.select_tab(if tab_idx == 0 { 0 } else { tab_idx - 1 });
             }
         }
-        self.fix_scroll_after_close();
+        self.clamp_tab_scroll();
     }
 
     /// Returns index of the new tab if a new tab is created.
@@ -524,6 +490,7 @@ impl TUI {
         self.new_chan_tab_with_alias(serv, chan, None)
     }
 
+    /// Set the alias of an existing tab or return the index of a newly created tab.
     pub(crate) fn new_chan_tab_with_alias(
         &mut self,
         serv: &str,
@@ -557,7 +524,20 @@ impl TUI {
                     Some(tab_idx)
                 }
             },
-            Some(_) => None,
+            Some(idx) => {
+                if let Some(alias) = alias.filter(|name| name != self.tabs[idx].visible_name()) {
+                    self.tabs[idx].switch = tab_switch_key(
+                        &alias,
+                        self.tabs
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, tab)| (i != idx).then_some(tab)),
+                    );
+                    self.tabs[idx].visible_name = alias;
+                    self.clamp_tab_scroll();
+                }
+                None
+            }
         }
     }
 
@@ -574,7 +554,7 @@ impl TUI {
                 self.select_tab(if tab_idx == 0 { 0 } else { tab_idx - 1 });
             }
         }
-        self.fix_scroll_after_close();
+        self.clamp_tab_scroll();
     }
 
     pub(crate) fn close_user_tab(&mut self, serv: &str, nick: &str) {
@@ -584,7 +564,7 @@ impl TUI {
                 self.select_tab(if tab_idx == 0 { 0 } else { tab_idx - 1 });
             }
         }
-        self.fix_scroll_after_close();
+        self.clamp_tab_scroll();
     }
 
     pub(crate) fn handle_input_event(&mut self, ev: Event) -> Option<TUIRet> {
@@ -992,9 +972,8 @@ impl TUI {
         self.tabs[self.active_idx].set_style(TabStyle::Normal);
     }
 
-    /// After closing a tab scroll left if there is space on the right and we can fit more tabs
-    /// from the left into the visible part of the tab bar.
-    fn fix_scroll_after_close(&mut self) {
+    /// Reclaim space in the tab bar after closing or renaming a tab.
+    fn clamp_tab_scroll(&mut self) {
         if self.visible_tab_idxs().is_empty() {
             self.h_scroll = 0;
             return;

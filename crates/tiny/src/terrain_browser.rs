@@ -53,7 +53,7 @@ pub(super) fn act(
 ) {
     let server = match &action {
         TerrainAction::Expand { .. } => ui.ui.terrain_browser_server(&invocation),
-        TerrainAction::Open { tract } => ui.ui.terrain_access_server(&invocation, tract),
+        TerrainAction::Open { tract, .. } => ui.ui.terrain_access_server(&invocation, tract),
     };
     let Some(serv) = server else {
         return;
@@ -64,9 +64,10 @@ pub(super) fn act(
         .map(|client| client as &dyn Client);
     match action {
         TerrainAction::Expand { expedition } => expand(ui, client, serv, invocation, expedition),
-        TerrainAction::Open { tract } => {
+        TerrainAction::Open { tract, label } => {
             let tui = ui.ui.clone();
             // Nodes have already been validated when their correlated replies were applied.
+            ui.set_sledteam_channel_label(&serv, &tract, label);
             crate::joins::access_canonical(ui, client, &serv, &tract, {
                 let tract = tract.clone();
                 move |result| tui.finish_terrain_access(&invocation, &tract, result)
@@ -183,6 +184,11 @@ fn valid_node<'a>(
     ids: &mut std::collections::HashSet<&'a str>,
 ) -> bool {
     crate::sledteam_session::is_canonical_ulid(&node.ulid)
+        && !node.name.trim().is_empty()
+        && node
+            .channel_label
+            .as_ref()
+            .is_none_or(|label| !label.trim().is_empty())
         && ids.insert(&node.ulid)
         && match &node.children {
             None => depth == 0,

@@ -14,6 +14,7 @@ use crate::{config::Colors, navigation_dialog::draw_frame};
 pub struct TerrainNode {
     pub ulid: String,
     pub name: String,
+    pub channel_label: Option<String>,
     pub children: Option<Vec<TerrainNode>>,
 }
 
@@ -175,9 +176,15 @@ impl Browser {
             }
             Key::Char('\r') if self.opening.is_none() => {
                 let tract = self.selection.clone();
+                let label = row
+                    .node
+                    .channel_label
+                    .as_ref()
+                    .unwrap_or(&row.node.name)
+                    .clone();
                 self.opening = Some(tract.clone());
                 self.access_error = None;
-                return Some(TerrainAction::Open { tract });
+                return Some(TerrainAction::Open { tract, label });
             }
             _ => {}
         }

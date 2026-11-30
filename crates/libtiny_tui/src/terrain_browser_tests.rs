@@ -9,6 +9,7 @@ fn node(name: &str, children: Option<Vec<TerrainNode>>) -> TerrainNode {
     TerrainNode {
         name: name.to_owned(),
         ulid: name.to_owned(),
+        channel_label: None,
         children,
     }
 }

@@ -198,12 +198,20 @@ impl SledteamSession {
     }
 
     pub(crate) fn set_channel_label(&self, channel: ChanName, label: String) {
-        self.labels.borrow_mut().insert(channel, label);
+        // The launch snapshot supplies the Expedition's camp alias. Discovery and
+        // name resolution supply Tract names, which can differ from that alias.
+        if !self
+            .terrain
+            .iter()
+            .any(|entry| entry.channel == channel && entry.kind == TerrainKind::Expedition)
+        {
+            self.labels.borrow_mut().insert(channel, label);
+        }
     }
 
     pub(crate) fn is_terrain(&self, channel: &ChanNameRef) -> bool {
         // The label table is populated by the Terrain snapshot and validated
-        // SledServ join continuations, never by IRC channel names or topics.
+        // SledServ replies, never by IRC channel names or topics.
         self.labels.borrow().contains_key(channel)
     }
 

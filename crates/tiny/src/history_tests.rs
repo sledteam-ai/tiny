@@ -46,17 +46,6 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub(crate) async fn connect(capabilities: &str) -> Self {
-        let listener = TcpListener::bind((SERV, 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (input, rcv_input) = mpsc::channel(10);
-        let (tui, input_events) = TUI::run_test(
-            WIDTH,
-            HEIGHT,
-            tokio_stream::StreamExt::map(
-                tokio_stream::wrappers::ReceiverStream::new(rcv_input),
-                Ok,
-            ),
-        );
         let session = SledteamSession::parse(
             &serde_json::json!({
                 "schema_version": 2, "musher_nick": ME,
@@ -69,6 +58,26 @@ impl Fixture {
             .to_string(),
         )
         .unwrap();
+        Self::start(capabilities, session, Vec::new()).await
+    }
+
+    pub(crate) async fn connect_with_autojoin(session: SledteamSession) -> Self {
+        let auto_join = crate::session_autojoin(&[], Some(&session));
+        Self::start("", session, auto_join).await
+    }
+
+    async fn start(capabilities: &str, session: SledteamSession, auto_join: Vec<ChanName>) -> Self {
+        let listener = TcpListener::bind((SERV, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (input, rcv_input) = mpsc::channel(10);
+        let (tui, input_events) = TUI::run_test(
+            WIDTH,
+            HEIGHT,
+            tokio_stream::StreamExt::map(
+                tokio_stream::wrappers::ReceiverStream::new(rcv_input),
+                Ok,
+            ),
+        );
         let logs = std::env::temp_dir().join(format!("tiny-playback-{}", ulid::Ulid::new()));
         let logger = Logger::new(logs.clone(), Box::new(|error| panic!("{error}"))).unwrap();
         logger.new_server_tab("mentions");
@@ -84,7 +93,7 @@ impl Fixture {
                 user: None,
                 realname: "Tiny test".to_owned(),
                 nicks: vec![ME.to_owned()],
-                auto_join: Vec::new(),
+                auto_join,
                 nickserv_ident: None,
                 sasl_auth: None,
             },

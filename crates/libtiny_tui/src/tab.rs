@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use libtiny_common::{MsgSource, TabStyle};
 use termbox_simple::{TB_UNDERLINE, Termbox};
 
@@ -26,6 +28,18 @@ pub(crate) fn tab_style(style: TabStyle, colors: &Colors) -> Style {
         TabStyle::NewMsg => colors.tab_new_msg,
         TabStyle::Highlight => colors.tab_highlight,
     }
+}
+
+pub(crate) fn tab_switch_key<'a>(name: &str, tabs: impl Iterator<Item = &'a Tab>) -> Option<char> {
+    let mut uses = HashMap::new();
+    for tab in tabs.filter(|tab| tab.is_visible()) {
+        if let Some(key) = tab.switch {
+            *uses.entry(key).or_insert(0) += 1;
+        }
+    }
+    name.chars()
+        .filter(|ch| ch.is_alphabetic())
+        .min_by_key(|ch| uses.get(ch).copied().unwrap_or(0))
 }
 
 impl Tab {
