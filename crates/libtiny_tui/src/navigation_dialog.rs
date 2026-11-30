@@ -5,7 +5,7 @@
 
 use termbox_simple::{TB_BOLD, Termbox};
 
-use crate::config::Colors;
+use crate::config::{Colors, Style};
 
 const LINES: &[&str] = &[
     "Navigation",
@@ -46,6 +46,35 @@ pub(crate) fn draw(tb: &mut Termbox, colors: &Colors, screen_width: i32, screen_
     let pos_y = (screen_height - height) / 2;
     let style = colors.exit_dialogue;
 
+    draw_frame(tb, style, pos_x, pos_y, width, height);
+
+    let text_width = (width - 4).max(0) as usize;
+    for (row, line) in LINES.iter().take((height - 2).max(0) as usize).enumerate() {
+        let fg = if row == 0 {
+            style.fg | TB_BOLD
+        } else {
+            style.fg
+        };
+        for (col, ch) in line.chars().take(text_width).enumerate() {
+            tb.change_cell(
+                pos_x + 2 + col as i32,
+                pos_y + 1 + row as i32,
+                ch,
+                fg,
+                style.bg,
+            );
+        }
+    }
+}
+
+pub(crate) fn draw_frame(
+    tb: &mut Termbox,
+    style: Style,
+    pos_x: i32,
+    pos_y: i32,
+    width: i32,
+    height: i32,
+) {
     for y in 0..height {
         for x in 0..width {
             let ch = if x == 0 && y == 0 {
@@ -64,24 +93,6 @@ pub(crate) fn draw(tb: &mut Termbox, colors: &Colors, screen_width: i32, screen_
                 ' '
             };
             tb.change_cell(pos_x + x, pos_y + y, ch, style.fg, style.bg);
-        }
-    }
-
-    let text_width = (width - 4).max(0) as usize;
-    for (row, line) in LINES.iter().take((height - 2).max(0) as usize).enumerate() {
-        let fg = if row == 0 {
-            style.fg | TB_BOLD
-        } else {
-            style.fg
-        };
-        for (col, ch) in line.chars().take(text_width).enumerate() {
-            tb.change_cell(
-                pos_x + 2 + col as i32,
-                pos_y + 1 + row as i32,
-                ch,
-                fg,
-                style.bg,
-            );
         }
     }
 }

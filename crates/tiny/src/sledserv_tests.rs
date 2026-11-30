@@ -42,7 +42,7 @@ fn matches_out_of_order_responses_by_command() {
             .unwrap();
 
     assert_eq!(response.origin, channel("irc", "#second"));
-    assert_eq!(response.lines, ["ets", "Moonshot", "└── North"]);
+    assert!(response.lines.is_empty());
     assert!(!response.is_feedback);
     assert_eq!(pending.origins(), [channel("irc", "#first")]);
 }
@@ -239,39 +239,6 @@ fn addressed_request_supplies_the_local_label_without_a_slash() {
             .unwrap();
 
     assert_eq!(response.lines, ["span list Beta", "└── Beta"]);
-}
-
-#[test]
-fn ets_tree_handles_zero_one_and_multiple_spans() {
-    let zero = tree_response(
-        "travel.ets",
-        "ets",
-        r#"{"expedition":{"ulid":"E1","name":"Moonshot"},"trail":{"ulid":"T1","name":"irc"},"spans":[]}"#,
-    );
-    assert_eq!(zero, ["ets", "Moonshot", "└── irc"]);
-
-    let one = tree_response(
-        "travel.ets",
-        "ets",
-        r#"{"expedition":{"ulid":"E1","name":"Moonshot"},"trail":{"ulid":"T1","name":"irc"},"spans":[{"ulid":"S1","name":"ux"}]}"#,
-    );
-    assert_eq!(one, ["ets", "Moonshot", "└── irc", "    └── ux"]);
-
-    let many = tree_response(
-        "travel.ets",
-        "ets",
-        r#"{"expedition":{"ulid":"E1","name":"Moonshot"},"trail":{"ulid":"T1","name":"irc"},"spans":[{"ulid":"S1","name":"ux"},{"ulid":"S2","name":"multiline"}]}"#,
-    );
-    assert_eq!(
-        many,
-        [
-            "ets",
-            "Moonshot",
-            "└── irc",
-            "    ├── ux",
-            "    └── multiline"
-        ]
-    );
 }
 
 #[test]

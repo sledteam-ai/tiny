@@ -17,6 +17,8 @@ mod navigation_dialog;
 mod notifier;
 mod tab;
 mod termbox;
+mod terrain_browser;
+pub use terrain_browser::{TerrainInventory, TerrainNode};
 pub mod test_utils;
 #[doc(hidden)]
 pub mod trie; // Public for benchmarks
@@ -233,6 +235,28 @@ async fn input_handler<S>(
                             .unwrap();
                     }
 
+                    Some(TUIRet::TerrainExpand {
+                        invocation,
+                        expedition,
+                    }) => {
+                        if let Err(error) = snd_ev.try_send(Event::TerrainExpand {
+                            invocation,
+                            expedition,
+                        }) && let Event::TerrainExpand {
+                            invocation,
+                            expedition,
+                        } = error.into_inner()
+                        {
+                            if let Some(browser) = &mut tui.borrow_mut().terrain_browser
+                                && browser.invocation == invocation
+                            {
+                                browser.set_subtree(
+                                    &expedition,
+                                    Err("Unable to request Terrain.".into()),
+                                );
+                            }
+                        }
+                    }
                     Some(TUIRet::OlderHistory(source)) => {
                         let _ = snd_ev.try_send(Event::OlderHistory { source });
                     }

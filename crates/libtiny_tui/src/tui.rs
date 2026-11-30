@@ -54,6 +54,10 @@ pub(crate) enum TUIRet {
         from: MsgSource,
     },
     OlderHistory(MsgSource),
+    TerrainExpand {
+        invocation: String,
+        expedition: String,
+    },
 }
 
 const LEFT_ARROW: char = '<';
@@ -110,6 +114,7 @@ pub struct TUI {
     tab_configs: TabConfigs,
 
     navigation_dialog_visible: bool,
+    pub(crate) terrain_browser: Option<crate::terrain_browser::Browser>,
 
     command_completions: &'static [CommandInfo],
     participant_labels: Option<(String, HashMap<String, String>)>,
@@ -194,6 +199,7 @@ impl TUI {
             config_path,
             tab_configs: TabConfigs::default(),
             navigation_dialog_visible: false,
+            terrain_browser: None,
             command_completions: &[],
             participant_labels: None,
         };
@@ -582,6 +588,19 @@ impl TUI {
     }
 
     pub(crate) fn handle_input_event(&mut self, ev: Event) -> Option<TUIRet> {
+        if let Some(browser) = &mut self.terrain_browser {
+            return match ev {
+                Event::Key(Key::Esc) => {
+                    self.terrain_browser = None;
+                    None
+                }
+                Event::Key(key) => browser.key(key).map(|expedition| TUIRet::TerrainExpand {
+                    invocation: browser.invocation.clone(),
+                    expedition,
+                }),
+                _ => None,
+            };
+        }
         match ev {
             Event::Key(key) => self.keypressed(key),
 
@@ -859,7 +878,11 @@ impl TUI {
             .observe(self.tabs[self.active_idx].src.clone());
         self.tb.clear();
 
-        if self.height < 2 {
+        if self.height < 2 || self.width < 2 {
+            if let Some(browser) = &mut self.terrain_browser {
+                browser.draw(&mut self.tb, &self.colors, self.width, self.height);
+                self.tb.present();
+            }
             return;
         }
 
@@ -941,7 +964,9 @@ impl TUI {
                 .change_cell(pos_x, self.height - 1, RIGHT_ARROW, style.fg, style.bg);
         }
 
-        if self.navigation_dialog_visible {
+        if let Some(browser) = &mut self.terrain_browser {
+            browser.draw(&mut self.tb, &self.colors, self.width, self.height);
+        } else if self.navigation_dialog_visible {
             navigation_dialog::draw(&mut self.tb, &self.colors, self.width, self.height);
         }
 

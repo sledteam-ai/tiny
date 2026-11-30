@@ -8,11 +8,7 @@ use libtiny_common::CommandInfo;
 pub(crate) static SLEDTEAM_COMMANDS: [CommandInfo; 12] = [
     CommandInfo::new("hint", "/hint", "Explain this channel’s purpose"),
     CommandInfo::new("help", "/help, /?", "Show Sledteam commands"),
-    CommandInfo::new(
-        "ets",
-        "/ets",
-        "Show journey position (expedition/trail/spans)",
-    ),
+    CommandInfo::new("ets", "/ets", "Browse Expeditions, Trails and Spans"),
     CommandInfo::new("expedition", "/expedition <arg>", "Manage expeditions"),
     CommandInfo::new("trail", "/trail <arg>", "Manage trails"),
     CommandInfo::new("span", "/span <arg>", "Manage spans"),

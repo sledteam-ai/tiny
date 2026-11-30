@@ -19,6 +19,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+#[path = "terrain_browser.rs"]
+pub(crate) mod terrain_browser;
+
 macro_rules! delegate {
     ( $name:ident ( $( $x:ident: $t:ty, )* )) => {
         pub(crate) fn $name(&self, $($x: $t,)*) {
@@ -330,6 +333,8 @@ impl UI {
 
     pub(crate) fn clear_sledserv_requests(&self, serv: &str) {
         self.sledserv_requests.clear_server(serv);
+        self.ui
+            .terrain_browser_disconnected(serv, "Vocal is disconnected.");
     }
 
     pub(crate) fn consume_sledserv_reply(
@@ -340,9 +345,14 @@ impl UI {
     ) -> Option<SledservReply> {
         let Some(response) = self.sledserv_requests.consume(serv, sender, msg) else {
             return (sender.eq_ignore_ascii_case(crate::sledserv::NICK)
-                && crate::sledserv::is_span_creation_response(msg))
+                && (crate::sledserv::is_span_creation_response(msg)
+                    || crate::sledserv::is_browser_response(msg)))
             .then_some(SledservReply::Displayed);
         };
+        if let Some((request, result)) = response.browser {
+            terrain_browser::apply(self, request, result);
+            return Some(SledservReply::Displayed);
+        }
         let join_ulid = response.join_ulid;
         let join_label = response.join_label;
         let target = response.origin.to_target();
@@ -417,6 +427,12 @@ fn handle_input_ev(
 ) {
     use libtiny_common::Event::*;
     match ev {
+        TerrainExpand {
+            invocation,
+            expedition,
+        } => {
+            terrain_browser::expand(ui, clients, invocation, expedition);
+        }
         OlderHistory { source } => crate::history::request_older(ui, clients, &source),
         Quit { msg } => {
             ui.camp_arrival.cancel();

@@ -35,7 +35,7 @@ fn hint(args: CmdArgs) {
 static ETS_CMD: Cmd = Cmd {
     name: "ets",
     cmd_fn: ets,
-    summary: "Requests ETS data from SledServ",
+    summary: "Browse Expeditions, Trails and Spans",
     usage: "`/ets`",
 };
 
@@ -46,7 +46,12 @@ fn ets(args: CmdArgs) {
             .show_command_feedback(&["Usage: /ets".to_owned()], &MsgTarget::CurrentTab);
     }
 
-    send_sledserv(args, "ets");
+    let client = find_client(args.clients, args.src.serv_name());
+    crate::ui::terrain_browser::open(
+        args.ui,
+        client.map(|client| &*client as &dyn crate::conn::Client),
+        args.src,
+    );
 }
 
 static EXPEDITION_CMD: Cmd = Cmd {

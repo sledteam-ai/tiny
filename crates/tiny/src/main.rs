@@ -19,6 +19,8 @@ mod ui;
 mod utils;
 
 #[cfg(test)]
+mod test_input;
+#[cfg(test)]
 mod tests;
 
 use libtiny_client::{Client, SASLAuth, ServerInfo};

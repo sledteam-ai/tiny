@@ -8,9 +8,9 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
     use tokio::runtime::Builder;
-    use tokio::sync::mpsc;
-    use tokio_stream::StreamExt;
-    use tokio_stream::wrappers::ReceiverStream;
+    use term_input::{Event, Key};
+
+    use crate::test_input::TestInput;
 
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     let local = tokio::task::LocalSet::new();
@@ -31,6 +31,12 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
                         .await
                         .unwrap();
                 } else if line.starts_with("PRIVMSG ") {
+                    if line == "PRIVMSG SledServ :ets" {
+                        write_half
+                            .write_all(b":test 401 tiny-test SledServ :No such nick\r\n")
+                            .await
+                            .unwrap();
+                    }
                     privmsgs.push(line);
                     if privmsgs.len() == 12 {
                         break;
@@ -55,15 +61,13 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         };
         let (client, mut client_events) = Client::new(server_info);
 
-        while !matches!(
-            client_events.recv().await,
-            Some(libtiny_client::Event::Connected)
-        ) {}
+        while !client.is_nick_accepted() {
+            client_events.recv().await.expect("IRC registration");
+        }
 
-        let (snd_input, rcv_input) = mpsc::channel(1);
-        let input = ReceiverStream::new(rcv_input).map(Ok);
+        let (input, stream) = TestInput::new();
         const TUI_HEIGHT: u16 = 10;
-        let (tui, _tui_events) = TUI::run_test(40, TUI_HEIGHT, input);
+        let (tui, _tui_events) = TUI::run_test(40, TUI_HEIGHT, stream);
         let ui = UI::new(
             tui.clone(),
             None,
@@ -108,6 +112,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         assert!(ui.pending_sledserv_origins().is_empty());
         run_cmd("hint", source.clone(), &defaults, &ui, &mut clients);
         run_cmd("ets", source.clone(), &defaults, &ui, &mut clients);
+        assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("Loading Terrain"));
         assert!(!ui.user_tab_exists("127.0.0.1", crate::sledserv::NICK));
         run_cmd(
             "msg SledServ ets",
@@ -116,6 +121,27 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
             &ui,
             &mut clients,
         );
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = client_events.recv().await.expect("raw SledServ failure");
+                if matches!(
+                    &event,
+                    libtiny_client::Event::Msg(msg)
+                        if matches!(msg.cmd, libtiny_wire::Cmd::Reply { num: 401, .. })
+                ) {
+                    break event;
+                }
+            }
+        })
+        .await
+        .expect("server sent 401 for the raw request");
+        crate::conn::handle_conn_ev(&ui, &clients[0], failure);
+        ui.draw();
+        assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("Loading Terrain"));
+        input.press(Key::Esc).await;
+        input.send(Event::String("/switch SledServ".into())).await;
+        input.press(Key::Char('\r')).await;
+        assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("No such nick"));
         run_cmd(
             "expedition add Find Magnetic North --project-root /tmp/fmn",
             source.clone(),
@@ -197,7 +223,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
             messages,
             vec![
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"hint","origin":"01J00000000000000000000000"})),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"ets","origin":"01J00000000000000000000000"})).to_owned(),
+                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"terrain browse","origin":null})).to_owned(),
                 "PRIVMSG SledServ :ets".to_owned(),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition add Find Magnetic North --project-root /tmp/fmn","origin":"01J00000000000000000000000"}))
                     .to_owned(),
@@ -215,6 +241,5 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
 
         run_cmd("close", MsgSource::Serv { serv: "127.0.0.1".into() }, &defaults, &ui, &mut clients);
         assert!(ui.pending_sledserv_origins().is_empty());
-        drop(snd_input);
     });
 }

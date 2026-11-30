@@ -261,6 +261,10 @@ pub enum TabStyle {
 /// UI events.
 #[derive(Debug)]
 pub enum Event {
+    TerrainExpand {
+        invocation: String,
+        expedition: String,
+    },
     OlderHistory {
         source: MsgSource,
     },

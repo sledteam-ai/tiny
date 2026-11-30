@@ -2,6 +2,7 @@
 //! Command dispatch records pending origins here; IRC receive routing consumes only recognized
 //! SledServ JSON replies, leaving ordinary private messages on Tiny's normal query-tab path.
 
+use crate::ui::terrain_browser::{BrowserRequest, INVENTORY_COMMAND, SUBTREE_COMMAND};
 use libtiny_common::MsgSource;
 use serde::Deserialize;
 use serde_yaml::Value;
@@ -24,8 +25,8 @@ struct PendingRequest {
     continuation: Continuation,
 }
 
-#[derive(Clone, Copy)]
 enum Continuation {
+    Browser(BrowserRequest),
     Display,
     JoinChannel,
     SpanCreated,
@@ -38,6 +39,7 @@ pub(crate) struct LocalResponse {
     pub(crate) join_ulid: Option<String>,
     pub(crate) join_label: Option<String>,
     pub(crate) background_join: bool,
+    pub(crate) browser: Option<(BrowserRequest, Result<Option<Value>, String>)>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,26 @@ impl PendingRequests {
         self.record_with_continuation(origin, command, request_id, Continuation::JoinChannel)
     }
 
+    pub(crate) fn record_browser(&self, origin: MsgSource, id: &str, request: BrowserRequest) {
+        let recorded =
+            self.record_with_continuation(origin, "", id, Continuation::Browser(request));
+        assert!(
+            recorded,
+            "generated browser request ID must be unique and canonical"
+        );
+    }
+
+    pub(crate) fn expire_browser(&self, id: &str) -> Option<BrowserRequest> {
+        let mut pending = self.inner.borrow_mut();
+        let index = pending.iter().position(|request| {
+            request.request_id == id && matches!(request.continuation, Continuation::Browser(_))
+        })?;
+        match pending.remove(index)?.continuation {
+            Continuation::Browser(browser) => Some(browser),
+            _ => unreachable!(),
+        }
+    }
+
     fn record_with_continuation(
         &self,
         origin: MsgSource,
@@ -98,6 +120,9 @@ impl PendingRequests {
             .next()
             .unwrap_or(command_label);
         let response_command_prefix = match command_name {
+            _ if let Continuation::Browser(browser) = &continuation => {
+                browser.response_command().to_owned()
+            }
             "span" if matches!(continuation, Continuation::SpanCreated) => {
                 "travel.span.add".to_owned()
             }
@@ -150,17 +175,34 @@ impl PendingRequests {
             request.origin.serv_name() == serv
                 && request.request_id == request_id
                 && (response.command == request.response_command_prefix
-                    || (!matches!(request.continuation, Continuation::SpanCreated)
-                        && response
-                            .command
-                            .strip_prefix(&request.response_command_prefix)
-                            .is_some_and(|suffix| suffix.starts_with('.')))
+                    || (!matches!(
+                        request.continuation,
+                        Continuation::SpanCreated | Continuation::Browser(_)
+                    ) && response
+                        .command
+                        .strip_prefix(&request.response_command_prefix)
+                        .is_some_and(|suffix| suffix.starts_with('.')))
                     || (response.command == "sledserv.command"
                         && matches!(response.outcome, Outcome::Error { .. })))
         })?;
         let request = pending.remove(idx).unwrap();
         drop(pending);
 
+        if let Continuation::Browser(browser) = request.continuation {
+            let result = match response.outcome {
+                Outcome::Ok { data } => Ok(data),
+                Outcome::Error { error } => Err(error.message),
+            };
+            return Some(LocalResponse {
+                origin: request.origin,
+                lines: Vec::new(),
+                is_feedback: false,
+                join_ulid: None,
+                join_label: None,
+                background_join: false,
+                browser: Some((browser, result)),
+            });
+        }
         let is_feedback = matches!(&response.outcome, Outcome::Error { .. });
         #[derive(Deserialize)]
         struct ResolvedChannel {
@@ -207,7 +249,7 @@ impl PendingRequests {
             .as_ref()
             .map(|resolved| resolved.ulid.clone());
         let join_label = join_resolution.map(|resolved| resolved.label);
-        let lines = match (request.continuation, &response.outcome, &join_ulid) {
+        let lines = match (&request.continuation, &response.outcome, &join_ulid) {
             (Continuation::JoinChannel, Outcome::Ok { .. }, Some(_)) => Vec::new(),
             (Continuation::JoinChannel, Outcome::Ok { .. }, None) => {
                 vec!["SledServ returned an invalid channel resolution.".to_owned()]
@@ -223,6 +265,7 @@ impl PendingRequests {
             join_ulid,
             join_label,
             background_join,
+            browser: None,
         })
     }
 
@@ -243,6 +286,9 @@ impl PendingRequests {
 }
 
 fn format_response(response: Response, command_label: &str) -> Vec<String> {
+    if response.command == "travel.ets" {
+        return Vec::new();
+    }
     match response.outcome {
         Outcome::Error { error } if !error.usage.is_empty() => error
             .usage
@@ -302,13 +348,6 @@ struct CurrentPosition {
 }
 
 #[derive(Deserialize)]
-struct EtsData {
-    expedition: Option<NamedResource>,
-    trail: Option<NamedResource>,
-    spans: Option<Vec<NamedResource>>,
-}
-
-#[derive(Deserialize)]
 struct ExpeditionListData {
     current: Option<CurrentPosition>,
     expeditions: Vec<NamedResource>,
@@ -329,18 +368,6 @@ struct SpanListData {
 
 fn format_travel_tree(command: &str, data: &Value) -> Option<Vec<String>> {
     match command {
-        "travel.ets" => {
-            let data: EtsData = serde_yaml::from_value(data.clone()).ok()?;
-            let Some(expedition) = data.expedition else {
-                return Some(vec!["(none)".to_owned()]);
-            };
-            let mut lines = vec![expedition.name];
-            if let Some(trail) = data.trail {
-                lines.push(format!("└── {}", trail.name));
-                append_children(&mut lines, "    ", data.spans.unwrap_or_default(), None);
-            }
-            Some(lines)
-        }
         "travel.expedition.list" => {
             let data: ExpeditionListData = serde_yaml::from_value(data.clone()).ok()?;
             let current = data
@@ -466,6 +493,14 @@ pub(crate) fn is_span_creation_response(msg: &str) -> bool {
     serde_json::from_str::<Response>(msg).is_ok_and(|response| {
         response.schema_version == 1
             && response.command == "travel.span.add"
+            && response.request_id.as_deref().is_some_and(valid_request_id)
+    })
+}
+
+pub(crate) fn is_browser_response(msg: &str) -> bool {
+    serde_json::from_str::<Response>(msg).is_ok_and(|response| {
+        response.schema_version == 1
+            && matches!(response.command.as_str(), INVENTORY_COMMAND | SUBTREE_COMMAND)
             && response.request_id.as_deref().is_some_and(valid_request_id)
     })
 }

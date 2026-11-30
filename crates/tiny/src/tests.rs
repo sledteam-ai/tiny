@@ -380,7 +380,7 @@ fn test_bouncer_relay_issue_271() {
 }
 
 #[test]
-fn test_sledserv_response_is_local_to_command_origin() {
+fn test_legacy_ets_response_is_silent_in_tiny() {
     run_test(
         "osa1".to_owned(),
         |TestSetup {
@@ -437,7 +437,7 @@ fn test_sledserv_response_is_local_to_command_origin() {
                 DEFAULT_TUI_WIDTH,
                 DEFAULT_TUI_HEIGHT,
             );
-            assert!(output.contains("└── North"), "{output:?}");
+            assert!(!output.contains("North"), "{output:?}");
             assert!(matches!(
                 rcv_tui_ev.try_recv(),
                 Err(mpsc::error::TryRecvError::Empty)

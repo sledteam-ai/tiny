@@ -742,7 +742,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
         let expected_help = [
             "/help, /?                         - Show Sledteam commands",
             "Terrain",
-            "/ets                              - Show journey position (expedition/trail/spans)",
+            "/ets                              - Browse Expeditions, Trails and Spans",
             "/hint                             - Explain this channel’s purpose",
             "/expedition <arg>                 - Manage expeditions",
             "/trail <arg>                      - Manage trails",
