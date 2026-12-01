@@ -554,3 +554,29 @@ fn progressive_history_anchors_rows_and_retries_from_the_last_complete_page() {
         assert_eq!(fixture.cursor(A).unwrap().oldest_id.as_deref(), Some(FINAL));
     });
 }
+
+#[test]
+fn forced_terrain_part_shows_reason_and_preserves_the_conversation() {
+    run(async {
+        let mut fixture = Fixture::connect("").await;
+        fixture.join(A).await;
+        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
+        fixture
+            .send(&[format!(":{PEER}!u@h PRIVMSG {A} :previous conversation")])
+            .await;
+        wait_for(|| fixture.screen().contains("previous conversation")).await;
+
+        let reason = "Mushbot disconnected; Terrain conversation closed";
+        fixture
+            .send(&[format!(":{ME}!u@h PART {A} :{reason}")])
+            .await;
+        wait_for(|| fixture.screen().contains(reason)).await;
+        assert!(fixture.screen().contains("previous conversation"));
+        assert!(!fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A)));
+
+        joins::join_canonical(&fixture.client, &fixture.ui, SERV, &A[1..]);
+        fixture.until(|line| line == format!("JOIN {A}")).await;
+        fixture.join(A).await;
+        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
+    });
+}
