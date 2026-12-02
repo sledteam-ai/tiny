@@ -3,6 +3,7 @@ name = "libtiny_logger"
 version = "0.1.0"
 authors = ["Ömer Sinan Ağacan <omeragacan@gmail.com>"]
 description = "Implements a logging UI for tiny"
+license = "MIT"
 edition = "2024"
 
 [dependencies]
