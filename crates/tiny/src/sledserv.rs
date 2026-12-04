@@ -5,7 +5,7 @@
 use crate::ui::terrain_browser::{BrowserRequest, INVENTORY_COMMAND, SUBTREE_COMMAND};
 use libtiny_common::MsgSource;
 use serde::Deserialize;
-use serde_yaml::Value;
+use yaml_serde::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -212,7 +212,7 @@ impl PendingRequests {
         let background_join = matches!(request.continuation, Continuation::SpanCreated);
         let join_resolution = match (&request.continuation, &response.outcome) {
             (Continuation::JoinChannel, Outcome::Ok { data: Some(data) }) => {
-                serde_yaml::from_value::<ResolvedChannel>(data.clone())
+                yaml_serde::from_value::<ResolvedChannel>(data.clone())
                     .ok()
                     .filter(|resolved| crate::sledteam_session::is_canonical_ulid(&resolved.ulid))
             }
@@ -229,7 +229,7 @@ impl PendingRequests {
                     label: String,
                     outcome: Committed,
                 }
-                serde_yaml::from_value::<CreatedSpan>(data.clone())
+                yaml_serde::from_value::<CreatedSpan>(data.clone())
                     .ok()
                     .filter(|span| {
                         crate::sledteam_session::is_canonical_ulid(&span.ulid)
@@ -369,7 +369,7 @@ struct SpanListData {
 fn format_travel_tree(command: &str, data: &Value) -> Option<Vec<String>> {
     match command {
         "travel.expedition.list" => {
-            let data: ExpeditionListData = serde_yaml::from_value(data.clone()).ok()?;
+            let data: ExpeditionListData = yaml_serde::from_value(data.clone()).ok()?;
             let current = data
                 .current
                 .as_ref()
@@ -377,7 +377,7 @@ fn format_travel_tree(command: &str, data: &Value) -> Option<Vec<String>> {
             Some(top_level_list(data.expeditions, current))
         }
         "travel.trail.list" => {
-            let data: TrailListData = serde_yaml::from_value(data.clone()).ok()?;
+            let data: TrailListData = yaml_serde::from_value(data.clone()).ok()?;
             let current = data
                 .current
                 .as_ref()
@@ -387,7 +387,7 @@ fn format_travel_tree(command: &str, data: &Value) -> Option<Vec<String>> {
             Some(lines)
         }
         "travel.span.list" => {
-            let data: SpanListData = serde_yaml::from_value(data.clone()).ok()?;
+            let data: SpanListData = yaml_serde::from_value(data.clone()).ok()?;
             let mut lines = vec![format!("└── {}", data.trail.name)];
             append_children(&mut lines, "    ", data.spans, None);
             Some(lines)
@@ -484,7 +484,8 @@ fn scalar(value: &Value) -> String {
         Value::String(value) => value.clone(),
         Value::Bool(value) => value.to_string(),
         Value::Number(value) => value.to_string(),
-        Value::Sequence(_) | Value::Mapping(_) => unreachable!(),
+        // SledServ responses are decoded from JSON, which cannot contain YAML tags.
+        Value::Sequence(_) | Value::Mapping(_) | Value::Tagged(_) => unreachable!(),
     }
 }
 

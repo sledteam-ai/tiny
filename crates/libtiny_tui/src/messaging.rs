@@ -2,7 +2,7 @@ use termbox_simple::Termbox;
 
 use std::convert::From;
 
-use time::{self, Tm};
+use time::OffsetDateTime;
 
 use crate::command_activity::{CommandActivity, CommandFeedback};
 use crate::command_completion::CommandCompletion;
@@ -59,11 +59,11 @@ pub(crate) struct MessagingUI {
 /// Length of ": " suffix of nicks in messages
 pub(crate) const MSG_NICK_SUFFIX_LEN: usize = 2;
 
-/// Like `time::Tm`, but we only care about hour and minute parts.
+/// Like `time::OffsetDateTime`, but we only care about hour and minute parts.
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub(crate) struct Timestamp {
-    hour: i32,
-    min: i32,
+    hour: u8,
+    min: u8,
 }
 
 // 80 characters. TODO: We need to make sure we don't need more whitespace than that. We should
@@ -85,11 +85,11 @@ impl Timestamp {
     }
 }
 
-impl From<Tm> for Timestamp {
-    fn from(tm: Tm) -> Timestamp {
+impl From<OffsetDateTime> for Timestamp {
+    fn from(timestamp: OffsetDateTime) -> Timestamp {
         Timestamp {
-            hour: tm.tm_hour,
-            min: tm.tm_min,
+            hour: timestamp.hour(),
+            min: timestamp.minute(),
         }
     }
 }

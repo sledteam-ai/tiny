@@ -9,7 +9,7 @@ fn channel(serv: &str, chan: &str) -> MsgSource {
 }
 
 fn ok_response(command: &str, data: &str) -> Response {
-    serde_yaml::from_str(&format!(
+    yaml_serde::from_str(&format!(
             r#"{{"schema_version":1,"request_id":"01J00000000000000000000000","command":"{command}","status":"ok","data":{data}}}"#
         ))
         .unwrap()

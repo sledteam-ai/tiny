@@ -56,6 +56,11 @@ pub(crate) enum KeyAction {
     InputMoveWordRight,
 }
 
+// Keep Tiny's existing map syntax for actions with arguments.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct ConfiguredKeyAction(#[serde(with = "yaml_serde::with::singleton_map")] KeyAction);
+
 impl Default for KeyMap {
     fn default() -> Self {
         let map = [
@@ -145,8 +150,8 @@ impl<'de> Deserialize<'de> for KeyMap {
                 A: MapAccess<'de>,
             {
                 let mut key_map = HashMap::new();
-                while let Some((key, action)) = map.next_entry::<MappedKey, KeyAction>()? {
-                    key_map.insert(key.0, action);
+                while let Some((key, action)) = map.next_entry::<MappedKey, ConfiguredKeyAction>()? {
+                    key_map.insert(key.0, action.0);
                 }
                 Ok(KeyMap(key_map))
             }
@@ -441,35 +446,35 @@ impl Display for KeyMap {
 #[test]
 fn deser_key() {
     let s = "alt_p";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::AltChar('p'), key.0);
     let s = "alt_è";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::AltChar('è'), key.0);
     let s = "alt__";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::AltChar('_'), key.0);
     let s = "ctrl_/";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::Ctrl('/'), key.0);
     let s = "ctrl_f2";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::CtrlF(FKey::F2), key.0);
     let s = "alt_f2";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::AltF(FKey::F2), key.0);
     let s = "shift_f2";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::ShiftF(FKey::F2), key.0);
     let s = "shift_left";
-    let key: MappedKey = serde_yaml::from_str(s).unwrap();
+    let key: MappedKey = yaml_serde::from_str(s).unwrap();
     assert_eq!(Key::ShiftArrow(Arrow::Left), key.0);
 }
 
 #[test]
 fn deser_key_action_goto_tab() {
     let s = "tab_goto: 1";
-    let a = serde_yaml::from_str::<KeyAction>(s).unwrap();
+    let ConfiguredKeyAction(a) = yaml_serde::from_str(s).unwrap();
     assert_eq!(KeyAction::TabGoto('1'), a);
 }
 
@@ -503,7 +508,7 @@ fn deser_keymap() {
         KeyAction::Command("messages_scroll_down".to_string()),
     );
 
-    let key_map: KeyMap = serde_yaml::from_str(s).unwrap();
+    let key_map: KeyMap = yaml_serde::from_str(s).unwrap();
     assert_eq!(KeyMap(expect), key_map);
 }
 
@@ -512,7 +517,7 @@ fn deser_defaults() {
     // Check that the defaults we show in errors can be parsed.
     let defaults = KeyMap::default();
     let defaults_str = defaults.to_string();
-    let defaults_deser: KeyMap = serde_yaml::from_str(&defaults_str).unwrap();
+    let defaults_deser: KeyMap = yaml_serde::from_str(&defaults_str).unwrap();
     assert_eq!(defaults, defaults_deser);
 }
 
@@ -552,7 +557,7 @@ fn default_composer_and_navigation_help_bindings() {
 #[test]
 fn navigation_help_binding_can_be_remapped() {
     let mut keys = KeyMap::default();
-    let custom: KeyMap = serde_yaml::from_str(
+    let custom: KeyMap = yaml_serde::from_str(
         r#"
         f3: toggle_navigation_help
         "#,
@@ -569,15 +574,15 @@ fn navigation_help_binding_can_be_remapped() {
 
 #[test]
 fn deser_enter() {
-    let key: MappedKey = serde_yaml::from_str("enter").unwrap();
+    let key: MappedKey = yaml_serde::from_str("enter").unwrap();
     assert_eq!(key.0, Key::Char('\r'));
 
-    let key: MappedKey = serde_yaml::from_str("ctrl_enter").unwrap();
+    let key: MappedKey = yaml_serde::from_str("ctrl_enter").unwrap();
     assert_eq!(key.0, Key::CtrlEnter);
 }
 
 #[test]
 fn old_editor_action_name_opens_composer() {
-    let action: KeyAction = serde_yaml::from_str("run_editor").unwrap();
+    let action: KeyAction = yaml_serde::from_str("run_editor").unwrap();
     assert_eq!(action, KeyAction::OpenComposer);
 }

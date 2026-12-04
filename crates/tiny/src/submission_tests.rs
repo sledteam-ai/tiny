@@ -1,7 +1,7 @@
 //! Local IRC fixture exercises real input events, client negotiation and receive reassembly.
 use super::*;
 use libtiny_client::{Event as ClientEvent, ServerInfo};
-use libtiny_common::{ChanName, Event};
+use libtiny_common::{ChanName, Event, clock};
 use libtiny_tui::test_utils::buffer_str;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -502,7 +502,7 @@ fn managed_conversations_render_labels_and_route_with_canonical_keys() {
         f.ui.add_privmsg(
             MUSHBOT,
             "unrelated",
-            time::now(),
+            clock::now(),
             &MsgTarget::Chan {
                 serv: other,
                 chan: &chan,

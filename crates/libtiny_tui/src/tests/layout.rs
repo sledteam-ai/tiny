@@ -20,7 +20,7 @@ fn test_join_part_overflow() {
     tui.next_tab(); // server -> channel
 
     let target = MsgTarget::Chan { serv, chan };
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     tui.add_nick("123456", Some(ts), &target);
     tui.add_nick("abcdef", Some(ts), &target);
     tui.add_nick("hijklm", Some(ts), &target);
@@ -49,7 +49,7 @@ fn test_alignment_long_string() {
     tui.next_tab(); // server -> channel
 
     let target = MsgTarget::Chan { serv, chan };
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     tui.add_privmsg(
         "osa1",
         "123456789012345678901234567890",
@@ -122,7 +122,7 @@ fn setup_compact_tui() -> (TUI, MsgTarget<'static>) {
 #[test]
 fn logical_multiline_messages_render_one_header_and_exact_body_lines() {
     let (mut tui, target) = setup_aligned_tui();
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     let first = [
         "first line".to_owned(),
         String::new(),
@@ -154,7 +154,7 @@ fn logical_multiline_messages_render_one_header_and_exact_body_lines() {
 #[test]
 fn separate_and_single_line_privmsgs_keep_the_compact_rendering() {
     let (mut tui, target) = setup_compact_tui();
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     tui.add_privmsg("mushbot", "first", ts, &target, false, false);
     tui.add_privmsg("mushbot", "second", ts, &target, false, false);
 
@@ -176,7 +176,7 @@ fn wrapped_multiline_body_does_not_gain_sender_prefixes() {
     tui.next_tab();
 
     let target = MsgTarget::Chan { serv, chan };
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     let lines = vec![
         "a long body line that wraps across several rows".to_owned(),
         "tail".to_owned(),
@@ -200,7 +200,7 @@ fn completed_multiline_response_is_reachable_before_older_history() {
     tui.next_tab();
 
     let target = MsgTarget::Chan { serv, chan };
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     for line in 0..8 {
         tui.add_msg(&format!("OLD{line:02}"), ts, &target);
     }
@@ -259,7 +259,7 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.1 - 2.1
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
@@ -281,12 +281,12 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.1 - 2.2
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
         );
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_nick("test", Some(ts), &target);
         tui.draw();
 
@@ -304,7 +304,7 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.2 - 2.1
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
@@ -326,12 +326,12 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.2 - 2.2
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
         );
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_privmsg("osa1", "test", ts, &target, false, false);
         tui.draw();
 
@@ -349,7 +349,7 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.3 - 2.1
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test", Some(ts), &target);
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
@@ -371,9 +371,9 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.3 - 2.2
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test", Some(ts), &target);
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
@@ -394,7 +394,7 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.4 - 2.1
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test1", Some(ts), &target);
         tui.add_nick("test2", Some(ts), &target);
         tui.draw();
@@ -413,9 +413,9 @@ fn test_aligned_layout_activity_timestamp() {
     // 1.4 - 2.2
     {
         let (mut tui, target) = setup_aligned_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test1", Some(ts), &target);
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_nick("test2", Some(ts), &target);
         tui.draw();
 
@@ -437,7 +437,7 @@ fn test_compact_layout_activity_timestamp() {
     // 1.1 - 2.1
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
@@ -459,12 +459,12 @@ fn test_compact_layout_activity_timestamp() {
     // 1.1 - 2.2
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
         );
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_nick("test", Some(ts), &target);
         tui.draw();
 
@@ -482,7 +482,7 @@ fn test_compact_layout_activity_timestamp() {
     // 1.2 - 2.1
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
@@ -504,12 +504,12 @@ fn test_compact_layout_activity_timestamp() {
     // 1.2 - 2.2
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
         );
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_privmsg("osa1", "test", ts, &target, false, false);
         tui.draw();
 
@@ -527,7 +527,7 @@ fn test_compact_layout_activity_timestamp() {
     // 1.3 - 2.1
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test", Some(ts), &target);
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
@@ -549,9 +549,9 @@ fn test_compact_layout_activity_timestamp() {
     // 1.3 - 2.2
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test", Some(ts), &target);
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_privmsg(
             "osa1", "hi", ts, &target, false, // highlight
             false, // is_action
@@ -572,7 +572,7 @@ fn test_compact_layout_activity_timestamp() {
     // 1.4 - 2.1
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test1", Some(ts), &target);
         tui.add_nick("test2", Some(ts), &target);
         tui.draw();
@@ -591,9 +591,9 @@ fn test_compact_layout_activity_timestamp() {
     // 1.4 - 2.2
     {
         let (mut tui, target) = setup_compact_tui();
-        let ts = time::at_utc(time::Timespec::new(0, 0));
+        let ts = time::OffsetDateTime::UNIX_EPOCH;
         tui.add_nick("test1", Some(ts), &target);
-        let ts = time::at_utc(time::Timespec::new(60, 0));
+        let ts = time::OffsetDateTime::from_unix_timestamp(60).unwrap();
         tui.add_nick("test2", Some(ts), &target);
         tui.draw();
 
@@ -614,7 +614,7 @@ fn test_compact_layout_activity_timestamp() {
 fn test_clear_timestamp_aligned() {
     let (mut tui, target) = setup_aligned_tui();
 
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     tui.add_nick("test1", Some(ts), &target);
     tui.clear(&target);
     tui.add_nick("test2", Some(ts), &target);
@@ -636,7 +636,7 @@ fn test_clear_timestamp_aligned() {
 fn test_clear_timestamp_compact() {
     let (mut tui, target) = setup_compact_tui();
 
-    let ts = time::at_utc(time::Timespec::new(0, 0));
+    let ts = time::OffsetDateTime::UNIX_EPOCH;
     tui.add_nick("test1", Some(ts), &target);
     tui.clear(&target);
     tui.add_nick("test2", Some(ts), &target);

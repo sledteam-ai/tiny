@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 
-use libtiny_common::MsgTarget;
+use libtiny_common::{MsgTarget, clock};
 use libtiny_tui::TUI;
 
 fn main() {
@@ -20,7 +20,7 @@ fn main() {
 
         tui.add_msg(
             "Loading word list for auto-completion ...",
-            time::now(),
+            clock::now(),
             &debug_tab,
         );
         tui.draw();
@@ -34,7 +34,7 @@ fn main() {
             }
         }
 
-        tui.add_msg("Done.", time::now(), &debug_tab);
+        tui.add_msg("Done.", clock::now(), &debug_tab);
         tui.draw();
     });
 

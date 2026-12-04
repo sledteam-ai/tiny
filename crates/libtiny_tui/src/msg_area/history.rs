@@ -208,7 +208,7 @@ mod tests {
     use crate::msg_area::{Layout, MessageIdentity, SegStyle};
 
     fn append(area: &mut MsgArea, id: &str, text: &str) {
-        area.set_message_identity(Some(Rc::new(MessageIdentity::new(id, time::empty_tm()))));
+        area.set_message_identity(Some(Rc::new(MessageIdentity::new(id, time::OffsetDateTime::UNIX_EPOCH))));
         area.add_text(text, SegStyle::UserMsg);
         area.flush_line();
     }

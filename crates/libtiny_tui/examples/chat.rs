@@ -1,6 +1,6 @@
 // In a chat window add dozens of nicks, each printing some random lines.
 
-use libtiny_common::{ChanNameRef, Event, MsgTarget};
+use libtiny_common::{ChanNameRef, Event, MsgTarget, clock};
 use libtiny_tui::TUI;
 
 use std::fs::File;
@@ -34,7 +34,7 @@ fn main() {
         tui.new_chan_tab("debug", ChanNameRef::new("chan"));
         tui.set_topic(
             "This is channel topic",
-            time::now(),
+            clock::now(),
             SERV,
             ChanNameRef::new(CHAN),
         );
@@ -46,7 +46,7 @@ fn main() {
             file.read_to_string(&mut text).unwrap();
 
             for (line_idx, line) in text.lines().enumerate() {
-                let now = time::now();
+                let now = clock::now();
                 let nick = format!("nick_{line_idx}");
                 tui.add_nick(&nick, Some(now), &chan_target);
                 tui.add_privmsg(&nick, line, now, &chan_target, false, false);

@@ -156,7 +156,7 @@ impl<'de> Deserialize<'de> for PassOrCmd {
         D: serde::Deserializer<'de>,
     {
         use serde::de::Error;
-        use serde_yaml::Value;
+        use yaml_serde::Value;
 
         match Value::deserialize(deserializer)? {
             Value::String(str) => Ok(PassOrCmd::Pass(str)),
@@ -467,7 +467,7 @@ pub(crate) fn get_config_path() -> PathBuf {
     }
 }
 
-pub(crate) fn parse_config(config_path: &Path) -> Result<Config<PassOrCmd>, serde_yaml::Error> {
+pub(crate) fn parse_config(config_path: &Path) -> Result<Config<PassOrCmd>, yaml_serde::Error> {
     let contents = {
         let mut str = String::new();
         let mut file = File::open(config_path).unwrap();
@@ -475,7 +475,7 @@ pub(crate) fn parse_config(config_path: &Path) -> Result<Config<PassOrCmd>, serd
         str
     };
 
-    serde_yaml::from_str(&contents)
+    yaml_serde::from_str(&contents)
 }
 
 pub(crate) fn generate_default_config(config_path: &Path) {
@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn parse_default_config() {
-        match serde_yaml::from_str::<Config<String>>(&get_default_config_yaml()) {
+        match yaml_serde::from_str::<Config<String>>(&get_default_config_yaml()) {
             Err(yaml_err) => {
                 println!("{yaml_err}");
                 panic!();
@@ -574,19 +574,19 @@ mod tests {
     fn parse_password_field() {
         let field = "command: my pass cmd";
         assert_eq!(
-            serde_yaml::from_str::<PassOrCmd>(field).unwrap(),
+            yaml_serde::from_str::<PassOrCmd>(field).unwrap(),
             PassOrCmd::Cmd(vec!["my".to_owned(), "pass".to_owned(), "cmd".to_owned()])
         );
 
         let field = "my password";
         assert_eq!(
-            serde_yaml::from_str::<PassOrCmd>(field).unwrap(),
+            yaml_serde::from_str::<PassOrCmd>(field).unwrap(),
             PassOrCmd::Pass(field.to_string())
         );
 
         let field = "command: \"pass show 'my password'\"";
         assert_eq!(
-            serde_yaml::from_str::<PassOrCmd>(field).unwrap(),
+            yaml_serde::from_str::<PassOrCmd>(field).unwrap(),
             PassOrCmd::Cmd(vec![
                 "pass".to_string(),
                 "show".to_string(),

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use libtiny_common::{MsgSource, MsgTarget};
-use time::Tm;
+use time::OffsetDateTime;
 
 use super::{Notifier, TUI, Tab, Timestamp};
 
@@ -74,7 +74,7 @@ impl TUI {
         &mut self,
         sender: &str,
         msg: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
         is_action: bool,
@@ -89,7 +89,7 @@ impl TUI {
         &mut self,
         sender: &str,
         msg: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
         is_action: bool,
@@ -139,7 +139,7 @@ impl TUI {
         &mut self,
         sender: &str,
         lines: &[String],
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
     ) {
@@ -153,7 +153,7 @@ impl TUI {
         &mut self,
         sender: &str,
         lines: &[String],
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
         channel_label: Option<&str>,
@@ -184,7 +184,7 @@ impl TUI {
         });
     }
 
-    pub(crate) fn add_nick(&mut self, nick: &str, ts: Option<Tm>, target: &MsgTarget) {
+    pub(crate) fn add_nick(&mut self, nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget) {
         let ignore = self
             .get_tab_config(
                 target.serv_name().unwrap_or_default(),
@@ -202,7 +202,7 @@ impl TUI {
         });
     }
 
-    pub(crate) fn remove_nick(&mut self, nick: &str, ts: Option<Tm>, target: &MsgTarget) {
+    pub(crate) fn remove_nick(&mut self, nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget) {
         let ignore = self
             .get_tab_config(
                 target.serv_name().unwrap_or_default(),
@@ -224,7 +224,7 @@ impl TUI {
         &mut self,
         old_nick: &str,
         new_nick: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
     ) {
         let serv = target.serv_name().unwrap_or_default();

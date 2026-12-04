@@ -23,14 +23,14 @@ pub(crate) struct Line {
 #[derive(Debug)]
 pub(crate) struct MessageIdentity {
     pub(super) id: Rc<str>,
-    pub(super) time: time::Timespec,
+    pub(super) time: time::OffsetDateTime,
 }
 
 impl MessageIdentity {
-    pub(crate) fn new(id: &str, timestamp: time::Tm) -> Self {
+    pub(crate) fn new(id: &str, timestamp: time::OffsetDateTime) -> Self {
         Self {
             id: id.into(),
-            time: timestamp.to_timespec(),
+            time: timestamp,
         }
     }
 }

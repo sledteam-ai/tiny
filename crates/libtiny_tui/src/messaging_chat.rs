@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{Layout, MessagingUI, MsgArea, SegStyle, Timestamp, Tm};
+use super::{Layout, MessagingUI, MsgArea, SegStyle, Timestamp, OffsetDateTime};
 use crate::{HistoryCursor, HistoryEntry, msg_area::MessageIdentity};
 
 impl MessagingUI {
@@ -53,7 +53,7 @@ impl MessagingUI {
         sender: &str,
         label: &str,
         msg: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         highlight: bool,
         is_action: bool,
         msgid: Option<&str>,
@@ -72,7 +72,7 @@ impl MessagingUI {
         sender: &str,
         label: &str,
         lines: &[String],
-        ts: Tm,
+        ts: OffsetDateTime,
         highlight: bool,
         msgid: Option<&str>,
     ) {

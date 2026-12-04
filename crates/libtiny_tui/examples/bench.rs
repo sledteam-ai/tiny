@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use libtiny_common::MsgTarget;
+use libtiny_common::{MsgTarget, clock};
 use libtiny_tui::TUI;
 
 fn main() {
@@ -49,7 +49,7 @@ fn run_bench() {
 
 async fn bench_task(tui: TUI, lines: Vec<String>) {
     let msg_target = MsgTarget::Server { serv: "mentions" };
-    let time = time::now();
+    let time = clock::now();
 
     for line in &lines {
         tui.add_privmsg("server", line, time, &msg_target, false, false);

@@ -334,8 +334,10 @@ fn history_playback_routes_to_tabs_and_merges_live_utterances() {
         fixture.expect_no_history().await;
         let screen = fixture.screen();
         let first_time = crate::history::server_time("2024-05-10T12:01:00.123Z").unwrap();
-        assert_eq!(first_time.tm_nsec, 123_000_000);
-        let stamp = time::strftime("%H:%M", &first_time).unwrap();
+        assert_eq!(first_time.nanosecond(), 123_000_000);
+        let stamp = first_time
+            .format(time::macros::format_description!("[hour]:[minute]"))
+            .unwrap();
         assert!(
             screen.contains(&format!("{stamp} recorded name: same words")),
             "{screen}"

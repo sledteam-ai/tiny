@@ -10,7 +10,7 @@ use libtiny_logger::Logger;
 use libtiny_tui::{HistoryCursor, HistoryEntry, TUI};
 
 use libtiny_tui::config::TabConfig;
-use time::Tm;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
@@ -160,8 +160,8 @@ impl UI {
     delegate!(close_chan_tab(serv: &str, chan: &ChanNameRef,));
     delegate!(close_user_tab(serv: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));
-    delegate!(add_msg(msg: &str, ts: Tm, target: &MsgTarget,));
-    pub(crate) fn add_mention(&self, msg: &str, ts: Tm, target: &MsgTarget, managed_terrain: bool) {
+    delegate!(add_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
+    pub(crate) fn add_mention(&self, msg: &str, ts: OffsetDateTime, target: &MsgTarget, managed_terrain: bool) {
         if managed_terrain {
             self.ui.add_msg(msg, ts, target);
         } else {
@@ -173,7 +173,7 @@ impl UI {
         &self,
         sender: &str,
         msg: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
         is_action: bool,
@@ -186,7 +186,7 @@ impl UI {
         &self,
         sender: &str,
         msg: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
         is_action: bool,
@@ -215,7 +215,7 @@ impl UI {
         &self,
         sender: &str,
         lines: &[String],
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
         highlight: bool,
         msgid: Option<&str>,
@@ -246,17 +246,17 @@ impl UI {
         self.logger.as_ref()
     }
 
-    delegate!(add_nick(nick: &str, ts: Option<Tm>, target: &MsgTarget,));
-    delegate!(remove_nick(nick: &str, ts: Option<Tm>, target: &MsgTarget,));
+    delegate!(add_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));
+    delegate!(remove_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));
     delegate!(rename_nick(
         old_nick: &str,
         new_nick: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         target: &MsgTarget,
     ));
     delegate!(set_topic(
         topic: &str,
-        ts: Tm,
+        ts: OffsetDateTime,
         serv: &str,
         chan: &ChanNameRef,
     ));
@@ -265,7 +265,7 @@ impl UI {
         self.camp_arrival.observe(self);
         self.ui.draw();
     }
-    delegate_ui!(add_err_msg(msg: &str, ts: Tm, target: &MsgTarget,));
+    delegate_ui!(add_err_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
     delegate_ui!(add_client_err_msg(msg: &str, target: &MsgTarget,));
     delegate_ui!(show_command_feedback(lines: &[String], target: &MsgTarget,));
     delegate_ui!(clear_nicks(serv: &str,));

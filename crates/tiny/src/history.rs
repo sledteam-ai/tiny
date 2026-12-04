@@ -1,9 +1,10 @@
 //! Request playback for joined Terrain tabs and decode Vocal's recorded utterances.
 
 use libtiny_client::HistoryPage;
-use libtiny_common::MsgSource;
+use libtiny_common::{MsgSource, clock};
 use libtiny_tui::{HistoryCursor, HistoryEntry};
 use libtiny_wire::{Cmd, Msg, Pfx};
+use time::{OffsetDateTime, PrimitiveDateTime, macros::format_description};
 
 use crate::{conn::Client, sledteam_session::is_canonical_ulid, ui::UI};
 
@@ -85,9 +86,10 @@ fn decode(message: Msg) -> Option<HistoryEntry> {
     })
 }
 
-pub(crate) fn server_time(value: &str) -> Option<time::Tm> {
-    let timestamp = time::strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
-        .or_else(|_| time::strptime(value, "%Y-%m-%dT%H:%M:%SZ"))
-        .ok()?;
-    Some(time::at(timestamp.to_timespec()))
+pub(crate) fn server_time(value: &str) -> Option<OffsetDateTime> {
+    let format = format_description!(
+        "[year]-[month]-[day]T[hour]:[minute]:[second][optional [.[subsecond]]]Z"
+    );
+    let timestamp = PrimitiveDateTime::parse(value, format).ok()?.assume_utc();
+    Some(clock::to_local(timestamp))
 }

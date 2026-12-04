@@ -26,10 +26,10 @@ libtiny_wire = { path = "../libtiny_wire" }
 log = "0.4"
 serde = { version = "1.0.196", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml = "0.8"
+yaml_serde = "0.10.7"
 shell-words = "1.1.0"
 shellexpand = "3.1.2"
-time = "0.1"
+time = { version = "0.3.47", features = ["formatting", "large-dates", "macros", "parsing"] }
 ulid = "1.2.1"
 tokio = { version = "1.36", default-features = false, features = [] }
 tokio-stream = { version = "0.1", features = [] }

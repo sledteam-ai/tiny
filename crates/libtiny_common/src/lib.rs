@@ -1,5 +1,7 @@
 //! This crate implements common types used by other libtiny crates.
 
+pub mod clock;
+
 use std::borrow::Borrow;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;

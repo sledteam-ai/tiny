@@ -15,7 +15,7 @@ use term_input_macros::byte_seq_parser;
 use std::char;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
-use std::os::unix::io::RawFd;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -231,7 +231,7 @@ pub struct Input {
     /// Used when reading from stdin.
     buf: Vec<u8>,
 
-    stdin: AsyncFd<RawFd>,
+    stdin: AsyncFd<OwnedFd>,
 
     old_stdin_flags: Option<OFlag>,
 }
@@ -239,7 +239,7 @@ pub struct Input {
 impl Drop for Input {
     fn drop(&mut self) {
         if let Some(old_flags) = self.old_stdin_flags.take()
-            && let Err(err) = fcntl(libc::STDIN_FILENO, FcntlArg::F_SETFL(old_flags))
+            && let Err(err) = fcntl(self.stdin.as_raw_fd(), FcntlArg::F_SETFL(old_flags))
         {
             error!("Unable to restore stdin flags: {err:?}");
         }
@@ -261,11 +261,14 @@ impl Input {
     /// [1]: https://github.com/osa1/tiny/issues/269
     /// [2]: https://github.com/microsoft/WSL/issues/3507
     pub fn new() -> Input {
-        let old_stdin_flags = set_stdin_nonblocking();
+        let stdin = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+        // SAFETY: AsyncFd owns this descriptor and keeps it open while registered.
+        let stdin = unsafe { AsyncFd::register_with_interest(stdin, Interest::READABLE) }.unwrap();
+        let old_stdin_flags = set_stdin_nonblocking(stdin.as_raw_fd());
         Input {
             evs: VecDeque::new(),
             buf: Vec::with_capacity(100),
-            stdin: AsyncFd::with_interest(libc::STDIN_FILENO, Interest::READABLE).unwrap(),
+            stdin,
             old_stdin_flags,
         }
     }
@@ -327,7 +330,7 @@ impl Stream for Input {
                         ready.clear_ready();
 
                         // Read stdin until it fails with EWOULDBLOCK or returns 0
-                        let read_ret = read_stdin(&mut self_.buf);
+                        let read_ret = read_from(self_.stdin.as_raw_fd(), &mut self_.buf);
 
                         // Poll again so that we will be notified when stdin becomes ready again
                         poll_ret = self_.stdin.poll_read_ready(cx);
@@ -494,13 +497,17 @@ const STDIN_READ_SIZE: u8 = 100;
 /// - <https://www.gnu.org/software/libc/manual/html_node/Canonical-or-Not.html>
 /// - <https://www.gnu.org/software/libc/manual/html_node/Noncanonical-Input.html>
 pub fn read_stdin(buf: &mut Vec<u8>) -> Result<(), nix::Error> {
+    read_from(libc::STDIN_FILENO, buf)
+}
+
+fn read_from(fd: RawFd, buf: &mut Vec<u8>) -> Result<(), nix::Error> {
     loop {
         let old_len = buf.len();
         buf.reserve(usize::from(STDIN_READ_SIZE));
 
         let read_ptr = unsafe { buf.as_mut_ptr().add(old_len) };
 
-        let n_read = unsafe { libc::read(libc::STDIN_FILENO, read_ptr as *mut libc::c_void, 100) };
+        let n_read = unsafe { libc::read(fd, read_ptr.cast(), usize::from(STDIN_READ_SIZE)) };
 
         assert!(n_read <= isize::from(STDIN_READ_SIZE));
 
@@ -523,8 +530,8 @@ pub fn read_stdin(buf: &mut Vec<u8>) -> Result<(), nix::Error> {
 
 /// Set `stdin` to non-blocking mode. Returns old `stdin` if we were able to change the flags. Does
 /// not panic; errors are logged.
-fn set_stdin_nonblocking() -> Option<OFlag> {
-    let current_stdin_flags: OFlag = match fcntl(libc::STDIN_FILENO, FcntlArg::F_GETFL) {
+fn set_stdin_nonblocking(fd: RawFd) -> Option<OFlag> {
+    let current_stdin_flags: OFlag = match fcntl(fd, FcntlArg::F_GETFL) {
         Err(err) => {
             error!("Unable to read stdin flags: {err:?}");
             return None;
@@ -541,7 +548,7 @@ fn set_stdin_nonblocking() -> Option<OFlag> {
     let mut new_stdin_flags = current_stdin_flags;
     new_stdin_flags.set(OFlag::O_NONBLOCK, true);
 
-    match fcntl(libc::STDIN_FILENO, FcntlArg::F_SETFL(new_stdin_flags)) {
+    match fcntl(fd, FcntlArg::F_SETFL(new_stdin_flags)) {
         Err(err) => {
             // On Linux we don't really need to enable non-blocking mode so things should still
             // work. On WSL things may or may not work.. see #269.

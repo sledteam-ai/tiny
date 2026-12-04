@@ -1,9 +1,10 @@
 use super::*;
+use time::macros::datetime;
 
 #[test]
 fn message_ids_remain_on_buffered_utterances_and_stay_out_of_line_text() {
     let mut widget = MessagingUI::new(80, 10, 10, Layout::Compact);
-    let ts = time::strptime("12:30", "%H:%M").unwrap();
+    let ts = datetime!(2024-01-01 12:30 UTC);
     widget.add_privmsg("alice", "Alice", "same", ts, false, false, Some("one"));
     widget.add_privmsg("alice", "Alice", "same", ts, false, false, Some("two"));
     widget.add_multiline_privmsg(
@@ -45,7 +46,7 @@ fn message_ids_remain_on_buffered_utterances_and_stay_out_of_line_text() {
 #[test]
 fn playback_keeps_membership_completion_and_full_scroll_buffers_intact() {
     let mut widget = MessagingUI::new(80, 10, 2, Layout::Compact);
-    let ts = time::strptime("2024-01-01T12:30:00Z", "%Y-%m-%dT%H:%M:%SZ").unwrap();
+    let ts = datetime!(2024-01-01 12:30 UTC);
     widget.add_privmsg("alice", "Alice", "live", ts, false, false, Some("one"));
     widget.join("bob", "Bob", Some(ts.into()), false);
     widget.insert_history(vec![crate::HistoryEntry {
@@ -66,9 +67,9 @@ fn playback_keeps_membership_completion_and_full_scroll_buffers_intact() {
 
 #[test]
 fn playback_splice_preserves_the_wrapped_viewport_during_retrieval() {
-    let early = time::strptime("2024-01-01T12:30:00Z", "%Y-%m-%dT%H:%M:%SZ").unwrap();
-    let late = time::strptime("2024-01-01T12:32:00Z", "%Y-%m-%dT%H:%M:%SZ").unwrap();
-    let middle = time::strptime("2024-01-01T12:31:00Z", "%Y-%m-%dT%H:%M:%SZ").unwrap();
+    let early = datetime!(2024-01-01 12:30 UTC);
+    let late = datetime!(2024-01-01 12:32 UTC);
+    let middle = datetime!(2024-01-01 12:31 UTC);
     let mut widget = MessagingUI::new(24, 6, 32, Layout::Compact);
     for n in 0..8 {
         widget.add_client_msg(&format!("early-{n}"));

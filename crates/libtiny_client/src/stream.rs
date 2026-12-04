@@ -9,17 +9,18 @@ use tokio::{
     net::TcpStream,
 };
 
-#[cfg(feature = "tls-native")]
+// Rustls remains the default backend when both features are enabled.
+#[cfg(all(feature = "tls-native", not(feature = "tls-rustls")))]
 use tokio_native_tls::TlsStream;
 #[cfg(feature = "tls-rustls")]
 use tokio_rustls::client::TlsStream;
 
-#[cfg(feature = "tls-native")]
+#[cfg(all(feature = "tls-native", not(feature = "tls-rustls")))]
 lazy_static! {
     static ref TLS_CONNECTOR: tokio_native_tls::TlsConnector = tls_connector(None);
 }
 
-#[cfg(feature = "tls-native")]
+#[cfg(all(feature = "tls-native", not(feature = "tls-rustls")))]
 fn tls_connector(pem: Option<&Vec<u8>>) -> tokio_native_tls::TlsConnector {
     use native_tls::Identity;
 
@@ -37,36 +38,51 @@ lazy_static! {
 }
 
 #[cfg(feature = "tls-rustls")]
-fn tls_connector(sasl: Option<&Vec<u8>>) -> tokio_rustls::TlsConnector {
-    use std::io::{Cursor, Seek, SeekFrom};
-    use tokio_rustls::rustls::{Certificate, ClientConfig, PrivateKey, RootCertStore};
+fn native_certs() -> rustls_native_certs::CertificateResult {
+    use std::path::Path;
 
-    let mut roots = RootCertStore::empty();
-    for cert in rustls_native_certs::load_native_certs().expect("could not load platform certs") {
-        roots.add(&Certificate(cert.0)).unwrap();
+    if let Some(file) = std::env::var_os("SSL_CERT_FILE") {
+        return rustls_native_certs::load_certs_from_paths(Some(Path::new(&file)), None);
     }
 
-    let builder = ClientConfig::builder()
-        .with_safe_defaults()
-        .with_root_certificates(roots);
+    // The legacy Unix loader selected a single system bundle.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return rustls_native_certs::load_certs_from_paths(
+        openssl_probe::probe().cert_file.as_deref(),
+        None,
+    );
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    rustls_native_certs::load_native_certs()
+}
+
+#[cfg(feature = "tls-rustls")]
+fn tls_connector(sasl: Option<&Vec<u8>>) -> tokio_rustls::TlsConnector {
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, pem::PemObject};
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+
+    let mut roots = RootCertStore::empty();
+    for cert in native_certs().expect("could not load platform certs") {
+        roots.add(cert).unwrap();
+    }
+
+    let builder = ClientConfig::builder().with_root_certificates(roots);
 
     let config = if let Some(pem) = sasl {
-        let mut buf = Cursor::new(pem);
-        // extract certificate
-        let cert = rustls_pemfile::certs(&mut buf)
+        let cert = CertificateDer::pem_slice_iter(pem)
+            .collect::<Result<Vec<_>, _>>()
             .expect("Could not parse PKCS8 PEM")
             .pop()
             .expect("Cert PEM must have at least one cert");
 
-        // extract private key
-        buf.seek(SeekFrom::Start(0)).unwrap();
-        let key = rustls_pemfile::pkcs8_private_keys(&mut buf)
+        let key = PrivatePkcs8KeyDer::pem_slice_iter(pem)
+            .collect::<Result<Vec<_>, _>>()
             .expect("Could not parse PKCS8 PEM")
             .pop()
             .expect("Cert PEM must have at least one private key");
 
         builder
-            .with_client_auth_cert(vec![Certificate(cert)], PrivateKey(key))
+            .with_client_auth_cert(vec![cert], key.into())
             .expect("Client auth cert")
     } else {
         builder.with_no_client_auth()
@@ -82,7 +98,7 @@ pub(crate) enum Stream {
     TlsStream(Box<TlsStream<TcpStream>>),
 }
 
-#[cfg(feature = "tls-native")]
+#[cfg(all(feature = "tls-native", not(feature = "tls-rustls")))]
 pub(crate) type TlsError = native_tls::Error;
 #[cfg(feature = "tls-rustls")]
 pub(crate) type TlsError = tokio_rustls::rustls::Error;
@@ -109,7 +125,7 @@ impl Stream {
         Ok(Stream::TcpStream(TcpStream::connect(addr).await?.into()))
     }
 
-    #[cfg(feature = "tls-native")]
+    #[cfg(all(feature = "tls-native", not(feature = "tls-rustls")))]
     pub(crate) async fn new_tls(
         addr: SocketAddr,
         host_name: &str,
@@ -131,10 +147,10 @@ impl Stream {
         host_name: &str,
         sasl: Option<&Vec<u8>>,
     ) -> Result<Stream, StreamError> {
-        use tokio_rustls::rustls::ServerName;
+        use tokio_rustls::rustls::pki_types::ServerName;
 
         let tcp_stream = TcpStream::connect(addr).await?;
-        let name = ServerName::try_from(host_name).unwrap();
+        let name = ServerName::try_from(host_name).unwrap().to_owned();
         // If SASL EXTERNAL is enabled create a new TLS connector with client auth cert
         let tls_stream = if sasl.is_some() {
             tls_connector(sasl).connect(name, tcp_stream).await?

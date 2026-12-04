@@ -3,8 +3,8 @@ use libtiny_common::{ChanName, ChanNameRef};
 use crate::config::*;
 use crate::notifier::Notifier;
 
-fn config_with(extra: &str) -> Result<Config, serde_yaml::Error> {
-    serde_yaml::from_str(&format!("servers: []\ndefaults: {{}}\n{extra}"))
+fn config_with(extra: &str) -> Result<Config, yaml_serde::Error> {
+    yaml_serde::from_str(&format!("servers: []\ndefaults: {{}}\n{extra}"))
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn parsing_tab_configs() {
             ignore: false
             notify: off
         "##;
-    let config: Config = serde_yaml::from_str(config_str).expect("parsed config");
+    let config: Config = yaml_serde::from_str(config_str).expect("parsed config");
     let tab_configs: TabConfigs = (&config).into();
     let expected = Config {
         servers: vec![

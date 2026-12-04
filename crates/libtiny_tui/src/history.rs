@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use libtiny_common::ChanNameRef;
-use time::Tm;
+use time::OffsetDateTime;
 
 use super::{TUI, TUIRet};
 use crate::key_map::KeyAction;
@@ -15,7 +15,7 @@ pub struct HistoryEntry {
     pub sender: String,
     pub recorded_name: Option<String>,
     pub body: String,
-    pub timestamp: Tm,
+    pub timestamp: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -212,6 +212,7 @@ mod tests {
     use crate::{msg_area::Layout, tab::Tab, test_utils::buffer_str};
     use libtiny_common::{MsgSource, MsgTarget, TabStyle};
     use term_input::{Arrow, Event, Key};
+    use time::macros::datetime;
 
     #[test]
     fn initial_playback_starts_at_bottom_and_leaves_tab_activity_unchanged() {
@@ -221,7 +222,7 @@ mod tests {
             let channel = ChanNameRef::new("#history");
             let other = ChanNameRef::new("#other");
             let server = "local";
-            let ts = time::strptime("2024-01-01T00:01:00Z", "%Y-%m-%dT%H:%M:%SZ").unwrap();
+            let ts = datetime!(2024-01-01 00:01 UTC);
             let target = MsgTarget::Chan {
                 serv: server,
                 chan: channel,

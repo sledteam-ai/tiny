@@ -133,7 +133,7 @@ fn lazy_expansion_is_cached_and_the_viewport_tracks_selection_on_resize() {
 #[test]
 fn dismissal_restores_tab_scrollback_and_composer_draft() {
     let mut tui = TUI::new_test(45, 12);
-    let sledteam_keys = serde_yaml::from_str("alt_left: tab_prev\nalt_right: tab_next").unwrap();
+    let sledteam_keys = yaml_serde::from_str("alt_left: tab_prev\nalt_right: tab_next").unwrap();
     tui.load_key_map(&sledteam_keys);
     tui.new_server_tab("test", None);
     tui.new_server_tab("other", None);
@@ -141,7 +141,7 @@ fn dismissal_restores_tab_scrollback_and_composer_draft() {
     for i in 0..30 {
         tui.add_msg(
             &format!("message {i}"),
-            time::empty_tm(),
+            time::OffsetDateTime::UNIX_EPOCH,
             &MsgTarget::CurrentTab,
         );
     }

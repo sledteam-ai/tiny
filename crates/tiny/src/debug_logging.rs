@@ -10,13 +10,18 @@
 //! - Log file is created when logging for the first time.
 
 use env_logger::filter::{self, Filter};
+use libtiny_common::clock;
 use log::{Log, Record};
+use time::{format_description::BorrowedFormatItem, macros::format_description};
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::mem::replace;
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+const DATE_TIME_FORMAT: &[BorrowedFormatItem<'_>] =
+    format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
 
 pub(crate) fn init(path: PathBuf) {
     let filter = filter::Builder::from_env("TINY_LOG").build();
@@ -45,7 +50,7 @@ impl Log for Logger {
             let _ = writeln!(
                 file,
                 "[{}] {} [{}:{}] {}",
-                time::strftime("%F %T", &time::now()).unwrap(),
+                clock::now().format(DATE_TIME_FORMAT).unwrap(),
                 record.level(),
                 record.file().unwrap_or_default(),
                 record.line().unwrap_or_default(),
@@ -80,7 +85,7 @@ impl LazyFile {
                         let _ = writeln!(
                             file,
                             "\n*** Logging started at {}\n",
-                            time::strftime("%Y-%m-%d %H:%M:%S", &time::now()).unwrap()
+                            clock::now().format(DATE_TIME_FORMAT).unwrap()
                         );
                         file
                     }

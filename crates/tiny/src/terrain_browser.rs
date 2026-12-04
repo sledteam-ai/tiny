@@ -5,7 +5,7 @@ use std::time::Duration;
 use libtiny_common::{MsgSource, TerrainAction};
 use libtiny_tui::{TerrainInventory, TerrainNode};
 use serde::Deserialize;
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use super::UI;
 use crate::conn::Client;
@@ -138,7 +138,7 @@ pub(super) fn apply(ui: &UI, request: BrowserRequest, result: Result<Option<Valu
         None => {
             let inventory = result.and_then(|data| {
                 let inventory: TerrainInventory =
-                    serde_yaml::from_value(data.ok_or_else(invalid)?).map_err(|_| invalid())?;
+                    yaml_serde::from_value(data.ok_or_else(invalid)?).map_err(|_| invalid())?;
                 let mut ids = std::collections::HashSet::new();
                 if !inventory
                     .roots
@@ -160,7 +160,7 @@ pub(super) fn apply(ui: &UI, request: BrowserRequest, result: Result<Option<Valu
             }
             let subtree = result.and_then(|data| {
                 let subtree: Subtree =
-                    serde_yaml::from_value(data.ok_or_else(invalid)?).map_err(|_| invalid())?;
+                    yaml_serde::from_value(data.ok_or_else(invalid)?).map_err(|_| invalid())?;
                 let mut ids = std::collections::HashSet::from([expedition.as_str()]);
                 if subtree.expedition_id != expedition
                     || !subtree

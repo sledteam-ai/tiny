@@ -1,7 +1,7 @@
 //! IRC submission and local presentation for interactive compositions.
 
 use libtiny_client::Client;
-use libtiny_common::{MsgSource, MsgTarget};
+use libtiny_common::{MsgSource, MsgTarget, clock};
 
 use super::UI;
 
@@ -117,7 +117,7 @@ fn send_composition(
                     ui.add_multiline_privmsg(
                         &client.get_nick(),
                         &lines,
-                        time::now(),
+                        clock::now(),
                         &ui_target,
                         false,
                         None,
@@ -137,7 +137,7 @@ fn send_composition(
         }
     }
 
-    let ts = time::now();
+    let ts = clock::now();
     let extra_len = msg_target.len() + if is_action { 9 } else { 0 };
     for (line, display) in wire_lines.iter().zip(&lines) {
         // Retain ordinary IRC's historical blank-line and fragmentation fallback.

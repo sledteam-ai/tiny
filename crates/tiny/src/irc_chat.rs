@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 
-use libtiny_common::{MsgTarget, TabStyle};
+use libtiny_common::{MsgTarget, TabStyle, clock};
 use libtiny_wire::{self as wire, CTCP, Pfx};
+use time::OffsetDateTime;
 
 use crate::conn::{Client, mentions_user};
 use crate::ui::UI;
@@ -185,19 +186,16 @@ fn display_address<'a>(ui: &UI, serv: &str, text: &'a str) -> Cow<'a, str> {
     }
 }
 
-fn timestamp(msgid: Option<&str>, managed: bool) -> time::Tm {
+fn timestamp(msgid: Option<&str>, managed: bool) -> OffsetDateTime {
     if managed
         && let Some(value) = msgid
         && let Ok(id) = value.parse::<ulid::Ulid>()
         && id.to_string() == value
     {
-        let ms = id.timestamp_ms() as i64;
-        time::at(time::Timespec::new(
-            ms / 1000,
-            (ms % 1000) as i32 * 1_000_000,
-        ))
+        let nanos = i128::from(id.timestamp_ms()) * 1_000_000;
+        clock::to_local(OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap())
     } else {
-        time::now()
+        clock::now()
     }
 }
 
@@ -210,8 +208,8 @@ mod tests {
         let ms = 1_800_000_000_123;
         let id = ulid::Ulid::from_parts(ms, 9).to_string();
         assert_eq!(
-            timestamp(Some(&id), true).to_timespec(),
-            time::Timespec::new(1_800_000_000, 123_000_000)
+            timestamp(Some(&id), true).unix_timestamp_nanos(),
+            i128::from(ms) * 1_000_000
         );
     }
 }

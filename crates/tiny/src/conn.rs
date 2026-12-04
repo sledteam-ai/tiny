@@ -4,7 +4,7 @@
 //! IRC event handling
 
 use crate::ui::UI;
-use libtiny_common::{ChanNameRef, MsgTarget, TabStyle};
+use libtiny_common::{ChanNameRef, MsgTarget, TabStyle, clock};
 use libtiny_wire as wire;
 
 const SLEDTEAM_SHUTDOWN_ERROR: &str = "SLEDTEAM_SHUTDOWN Sledteam runtime is shutting down";
@@ -102,7 +102,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
                     "Disconnected. Will try to reconnect in {} seconds.",
                     libtiny_client::RECONNECT_SECS
                 ),
-                time::now(),
+                clock::now(),
                 &MsgTarget::AllServTabs { serv },
             );
             ui.clear_nicks(serv);
@@ -110,7 +110,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
         IoErr(err) => {
             ui.add_err_msg(
                 &format!("Connection error: {err}"),
-                time::now(),
+                clock::now(),
                 &MsgTarget::AllServTabs {
                     serv: client.get_serv_name(),
                 },
@@ -123,7 +123,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
             }
             ui.add_err_msg(
                 "Connection closed on the remote end",
-                time::now(),
+                clock::now(),
                 &MsgTarget::AllServTabs {
                     serv: client.get_serv_name(),
                 },
@@ -132,7 +132,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
         TlsErr(err) => {
             ui.add_err_msg(
                 &format!("TLS error: {err}"),
-                time::now(),
+                clock::now(),
                 &MsgTarget::AllServTabs {
                     serv: client.get_serv_name(),
                 },
@@ -141,7 +141,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
         CantResolveAddr => {
             ui.add_err_msg(
                 "Can't resolve address",
-                time::now(),
+                clock::now(),
                 &MsgTarget::AllServTabs {
                     serv: client.get_serv_name(),
                 },
@@ -163,7 +163,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
         WireError(err) => {
             ui.add_err_msg(
                 &format!("Wire protocol error: {err}"),
-                time::now(),
+                clock::now(),
                 &MsgTarget::Server {
                     serv: client.get_serv_name(),
                 },
@@ -229,7 +229,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 crate::joins::own_join(ui, serv, &chan);
             } else {
                 let nick = wire::drop_nick_prefix(&nick);
-                let ts = Some(time::now());
+                let ts = Some(clock::now());
                 ui.add_nick(nick, ts, &MsgTarget::Chan { serv, chan: &chan });
                 // Also update the private message tab if it exists
                 // Nothing will be shown if the user already known to be online by the tab
@@ -255,7 +255,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             if nick != client.get_nick() {
                 ui.remove_nick(
                     &nick,
-                    Some(time::now()),
+                    Some(clock::now()),
                     &MsgTarget::Chan { serv, chan: &chan },
                 );
                 ui.set_tab_style(TabStyle::JoinOrPart, &MsgTarget::Chan { serv, chan: &chan })
@@ -280,10 +280,10 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             };
 
             for chan in &chans {
-                ui.remove_nick(nick, Some(time::now()), &MsgTarget::Chan { serv, chan });
+                ui.remove_nick(nick, Some(clock::now()), &MsgTarget::Chan { serv, chan });
             }
             if ui.user_tab_exists(serv, nick) {
-                ui.remove_nick(nick, Some(time::now()), &MsgTarget::User { serv, nick });
+                ui.remove_nick(nick, Some(clock::now()), &MsgTarget::User { serv, nick });
             }
         }
 
@@ -304,7 +304,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 ui.rename_nick(
                     &old_nick,
                     &nick,
-                    time::now(),
+                    clock::now(),
                     &MsgTarget::Chan { serv, chan },
                 );
             }
@@ -312,7 +312,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 ui.rename_nick(
                     &old_nick,
                     &nick,
-                    time::now(),
+                    clock::now(),
                     &MsgTarget::User {
                         serv,
                         nick: &old_nick,
@@ -328,7 +328,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             if client.is_nick_accepted() {
                 ui.add_err_msg(
                     "Nickname is already in use",
-                    time::now(),
+                    clock::now(),
                     &MsgTarget::AllServTabs { serv },
                 );
             }
@@ -342,11 +342,11 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             if msg == SLEDTEAM_SHUTDOWN_ERROR {
                 ui.mark_intentional_shutdown(serv);
             }
-            ui.add_err_msg(&msg, time::now(), &MsgTarget::AllServTabs { serv });
+            ui.add_err_msg(&msg, clock::now(), &MsgTarget::AllServTabs { serv });
         }
 
         TOPIC { chan, topic } => {
-            ui.set_topic(&topic, time::now(), serv, &chan);
+            ui.set_topic(&topic, clock::now(), serv, &chan);
         }
 
         CAP {
@@ -360,7 +360,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                     let msg_target = MsgTarget::Server { serv };
                     ui.add_err_msg(
                         "Server rejected using SASL authentication capability",
-                        time::now(),
+                        clock::now(),
                         &msg_target,
                     );
                 }
@@ -370,7 +370,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                     let msg_target = MsgTarget::Server { serv };
                     ui.add_err_msg(
                         "Server does not support SASL authentication",
-                        time::now(),
+                        clock::now(),
                         &msg_target,
                     );
                 }
@@ -398,17 +398,17 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             ) && n_params == 2
             {
                 let msg = &params[1];
-                ui.add_msg(msg, time::now(), &MsgTarget::Server { serv });
+                ui.add_msg(msg, clock::now(), &MsgTarget::Server { serv });
             } else if n == 4 // RPL_MYINFO
                     || n == 5 // RPL_BOUNCE
                     || (252..=254).contains(&n)
             // RPL_LUSEROP, RPL_LUSERUNKNOWN, RPL_LUSERCHANNELS
             {
                 let msg = params.into_iter().collect::<Vec<String>>().join(" ");
-                ui.add_msg(&msg, time::now(), &MsgTarget::Server { serv });
+                ui.add_msg(&msg, clock::now(), &MsgTarget::Server { serv });
             } else if (n == 265 || n == 266 || n == 250) && n_params > 0 {
                 let msg = &params[n_params - 1];
-                ui.add_msg(msg, time::now(), &MsgTarget::Server { serv });
+                ui.add_msg(msg, clock::now(), &MsgTarget::Server { serv });
             }
             // RPL_TOPIC
             else if n == 332 && (n_params == 3 || n_params == 2) {
@@ -416,7 +416,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 // one being our nick).
                 let chan = &params[n_params - 2];
                 let topic = &params[n_params - 1];
-                ui.set_topic(topic, time::now(), serv, ChanNameRef::new(chan));
+                ui.set_topic(topic, clock::now(), serv, ChanNameRef::new(chan));
             }
             // RPL_NAMREPLY: List of users in a channel
             else if n == 353 && n_params > 3 {
@@ -458,7 +458,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                         ui.add_privmsg(
                             &msg_serv,
                             &params.join(" "),
-                            time::now(),
+                            clock::now(),
                             &msg_target,
                             false,
                             false,
@@ -480,7 +480,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 ui.add_privmsg(
                     &msg_serv,
                     &params.join(" "),
-                    time::now(),
+                    clock::now(),
                     &msg_target,
                     false,
                     false,
