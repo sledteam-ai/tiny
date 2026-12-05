@@ -15,15 +15,15 @@ tls-rustls = ["dep:openssl-probe", "rustls-native-certs", "tokio-rustls"]
 base64 = "0.21"
 futures-util = { version = "0.3.32", default-features = false }
 lazy_static = "1.4"
-libtiny_common = { path = "../libtiny_common" }
-libtiny_wire = { path = "../libtiny_wire" }
-log = "0.4"
+libtiny_common.workspace = true
+libtiny_wire.workspace = true
+log.workspace = true
 native-tls = { version = "0.2", optional = true }
 rustls-native-certs = { version = "0.8.4", optional = true }
-tokio = { version = "1.17", default-features = false, features = ["net", "rt", "io-util", "macros"] }
+tokio = { workspace = true, features = ["net", "rt", "io-util", "macros"] }
 tokio-native-tls = { version = "0.3", optional = true }
 tokio-rustls = { version = "0.26.4", optional = true, default-features = false, features = ["ring", "tls12"] }
-tokio-stream = { version = "0.1" }
+tokio-stream.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 openssl-probe = { version = "0.2", optional = true }

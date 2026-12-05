@@ -15,21 +15,21 @@ desktop-notifications = ["notify-rust"]
 desktop-notifications-static-linking = ["notify-rust", "notify-rust/d_vendored"]
 
 [dependencies]
-libtiny_common = { path = "../libtiny_common" }
-libtiny_wire = { path = "../libtiny_wire" }
-log = "0.4"
+libtiny_common.workspace = true
+libtiny_wire.workspace = true
+log.workspace = true
 notify-rust = { version = "4.11", optional = true, default-features = false, features = ["d"] }
-serde = { version = "1.0", features = ["derive"] }
-yaml_serde = "0.10.7"
-term_input = { path = "../term_input" }
-termbox_simple = { path = "../termbox" }
-time = "0.3.47"
-tokio = { version = "1.17", default-features = false, features = ["signal", "macros"] }
-tokio-stream = { version = "0.1", features = ["signal"] }
-unicode-width = "0.1"
+serde = { workspace = true, features = ["derive"] }
+yaml_serde.workspace = true
+term_input.workspace = true
+termbox_simple.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["signal", "macros"] }
+tokio-stream = { workspace = true, features = ["signal"] }
+unicode-width.workspace = true
 
 [dev-dependencies]
 bencher = "0.1"
-libc = "0.2"
-mio = "1.0"
-time = { version = "0.3.47", features = ["macros"] }
+libc.workspace = true
+mio.workspace = true
+time = { workspace = true, features = ["macros"] }

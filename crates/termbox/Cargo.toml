@@ -8,12 +8,12 @@ license = "MIT"
 edition = "2024"
 
 [dependencies]
-libc = "0.2"
+libc.workspace = true
 termion = "1.5"
-unicode-width = "0.1"
+unicode-width.workspace = true
 
 [dev-dependencies]
-mio = "1.0"
-term_input = { path = "../term_input" }
-tokio = { version = "1.17", default-features = false, features = [] }
-tokio-stream = "0.1"
+mio.workspace = true
+term_input.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true

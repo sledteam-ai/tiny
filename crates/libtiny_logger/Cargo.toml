@@ -7,7 +7,7 @@ license = "MIT"
 edition = "2024"
 
 [dependencies]
-libtiny_common = { path = "../libtiny_common" }
-libtiny_wire = { path = "../libtiny_wire" }
-log = "0.4"
-time = { version = "0.3.47", features = ["formatting", "macros"] }
+libtiny_common.workspace = true
+libtiny_wire.workspace = true
+log.workspace = true
+time = { workspace = true, features = ["formatting", "macros"] }

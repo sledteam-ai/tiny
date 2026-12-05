@@ -12,6 +12,21 @@ members = [
     "crates/tiny",
 ]
 
+[workspace.dependencies]
+libc = "0.2"
+libtiny_common = { path = "crates/libtiny_common" }
+libtiny_wire = { path = "crates/libtiny_wire" }
+log = "0.4"
+mio = "1.0"
+serde = "1.0.196"
+term_input = { path = "crates/term_input" }
+termbox_simple = { path = "crates/termbox" }
+time = "0.3.47"
+tokio = { version = "1.53.3", default-features = false }
+tokio-stream = "0.1"
+unicode-width = "0.1"
+yaml_serde = "0.10.7"
+
 [profile.release]
 lto = true
 codegen-units = 1
