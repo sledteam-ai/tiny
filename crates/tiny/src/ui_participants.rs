@@ -54,6 +54,33 @@ impl UI {
         self.participant_name(serv, sender)
     }
 
+    pub(crate) fn speaker_color(
+        &self,
+        serv: &str,
+        sender: &str,
+        role: Option<&str>,
+        own: bool,
+    ) -> Option<u8> {
+        if !self.is_managed_server(serv) {
+            return None;
+        }
+        let role_key = role.map(|role| format!("role-{role}"));
+        let key = role_key.as_deref().unwrap_or(sender);
+        let musher = self.sledteam_session.musher_nick();
+        if (role.is_none() && own) || key.eq_ignore_ascii_case(musher) {
+            Some(14) // ANSI bright cyan
+        } else if self
+            .sledteam_session
+            .participants()
+            .keys()
+            .any(|nick| nick.eq_ignore_ascii_case(key))
+        {
+            Some(11) // ANSI bright yellow
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn historical_musher_label(&self, serv: &str, role_key: &str) -> Option<&str> {
         (role_key == self.sledteam_session.musher_nick())
             .then(|| self.musher_label(serv))

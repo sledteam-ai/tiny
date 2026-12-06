@@ -153,7 +153,20 @@ impl UI {
         highlight: bool,
         is_action: bool,
     ) {
-        self.add_conversation(sender, msg, ts, target, highlight, is_action, None, None);
+        let speaker_color = target
+            .serv_name()
+            .and_then(|serv| self.speaker_color(serv, sender, None, true));
+        self.add_conversation(
+            sender,
+            msg,
+            ts,
+            target,
+            highlight,
+            is_action,
+            None,
+            None,
+            speaker_color,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -167,6 +180,7 @@ impl UI {
         is_action: bool,
         msgid: Option<&str>,
         sender_label: Option<&str>,
+        speaker_color: Option<u8>,
     ) {
         let channel_label = match target {
             MsgTarget::Chan { serv, chan } => Some(self.display_channel(serv, chan)),
@@ -182,6 +196,7 @@ impl UI {
             channel_label.as_deref(),
             msgid,
             sender_label,
+            speaker_color,
         );
         if let Some(logger) = self.conversation_logger(target) {
             logger.add_privmsg(sender, msg, ts, target, highlight, is_action);
@@ -198,6 +213,7 @@ impl UI {
         highlight: bool,
         msgid: Option<&str>,
         sender_label: Option<&str>,
+        speaker_color: Option<u8>,
     ) {
         let channel_label = match target {
             MsgTarget::Chan { serv, chan } => Some(self.display_channel(serv, chan)),
@@ -212,6 +228,7 @@ impl UI {
             channel_label.as_deref(),
             msgid,
             sender_label,
+            speaker_color,
         );
         if let Some(logger) = self.conversation_logger(target) {
             for line in lines {

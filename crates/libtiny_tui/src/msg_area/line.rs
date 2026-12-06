@@ -49,7 +49,7 @@ pub(crate) enum SegStyle {
 
     /// An index to nick colors. Note that the index should be larger than size
     /// of the color list, so make sure to use mod.
-    NickColor(usize),
+    NickColor(usize, bool, Option<u8>),
 
     // Rest of the styles are from the color scheme
     UserMsg,
@@ -69,10 +69,47 @@ impl StyledString {
         use SegStyle::*;
         match self.style {
             Fixed(style) => style,
-            NickColor(idx) => Style {
-                fg: u16::from(colors.nick[idx % colors.nick.len()]),
-                bg: colors.user_msg.bg,
-            },
+            NickColor(idx, managed, speaker_color) => {
+                let color = colors.nick[idx % colors.nick.len()];
+                let fg = if managed && let Some(color) = speaker_color {
+                    u16::from(color) | termbox_simple::TB_BOLD
+                } else if managed {
+                    // More vivid shades of the standard dark and light nick palettes.
+                    let bright = match color {
+                        109 => 81,
+                        110 => 117,
+                        114 => 120,
+                        139 => 177,
+                        145 => 188,
+                        151 => 157,
+                        173 => 209,
+                        179 => 221,
+                        180 => 222,
+                        181 => 218,
+                        186 => 227,
+                        216 => 215,
+                        24 => 25,
+                        25 => 26,
+                        28 => 34,
+                        52 => 88,
+                        58 => 64,
+                        60 => 61,
+                        88 => 124,
+                        94 => 130,
+                        95 => 132,
+                        130 => 166,
+                        131 => 161,
+                        _ => color,
+                    };
+                    u16::from(bright) | termbox_simple::TB_BOLD
+                } else {
+                    u16::from(color)
+                };
+                Style {
+                    fg,
+                    bg: colors.user_msg.bg,
+                }
+            }
             UserMsg => colors.user_msg,
             UserMsgWithAttrs(attrs) => Style {
                 fg: colors.user_msg.fg | attrs,

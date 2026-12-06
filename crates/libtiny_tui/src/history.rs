@@ -13,6 +13,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 pub struct HistoryEntry {
     pub id: String,
     pub sender: String,
+    pub speaker_color: Option<u8>,
     pub recorded_name: Option<String>,
     pub body: String,
     pub timestamp: OffsetDateTime,
@@ -87,6 +88,10 @@ impl TUI {
         let Some(index) = self.find_chan_tab_idx(serv, chan) else {
             return;
         };
+        let managed = self
+            .participant_labels
+            .as_ref()
+            .is_some_and(|(server, _)| server == serv);
         let tab = &mut self.tabs[index];
         if !tab.history.is_pending(request) {
             return;
@@ -110,12 +115,12 @@ impl TUI {
             } else if cursor.oldest_id == before {
                 return;
             }
-            if !tab.widget.prepend_history(entries) {
+            if !tab.widget.prepend_history(entries, managed) {
                 tab.history.blocked_at = before;
                 return;
             }
         } else {
-            tab.widget.insert_history(entries);
+            tab.widget.insert_history(entries, managed);
         }
         tab.history.cursor = Some(cursor);
     }
@@ -259,6 +264,7 @@ mod tests {
                     exhausted: true,
                 },
                 vec![HistoryEntry {
+                    speaker_color: None,
                     id: "older".into(),
                     sender: "retired".into(),
                     recorded_name: Some("old name".into()),

@@ -185,10 +185,24 @@ pub(crate) fn show(
     {
         return;
     }
+    let speaker_color = if !is_notice && !matches!(target, MsgTarget::Server { .. }) {
+        ui.speaker_color(serv, sender, role, own)
+    } else {
+        None
+    };
     let is_action = ctcp == Some(CTCP::Action);
     if is_multiline && !is_action {
         let lines = text.split('\n').map(str::to_owned).collect::<Vec<_>>();
-        ui.add_multiline_privmsg(sender, &lines, ts, &target, highlight, msgid, Some(label));
+        ui.add_multiline_privmsg(
+            sender,
+            &lines,
+            ts,
+            &target,
+            highlight,
+            msgid,
+            Some(label),
+            speaker_color,
+        );
     } else {
         ui.add_conversation(
             sender,
@@ -199,6 +213,7 @@ pub(crate) fn show(
             is_action,
             msgid,
             Some(label),
+            speaker_color,
         );
     }
     ui.set_tab_style(style, &target);
@@ -263,7 +278,6 @@ mod tests {
         );
     }
 }
-
 
 // Temporary diagnostic markers for the installed first-run journey.
 pub(crate) fn trace_first_run_reply(event: std::fmt::Arguments<'_>) {

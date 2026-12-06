@@ -309,6 +309,7 @@ impl TUI {
         channel_label: Option<&str>,
         msgid: Option<&str>,
         sender_label: Option<&str>,
+        speaker_color: Option<u8>,
     ));
     delegate!(add_multiline_privmsg(
         sender: &str,
@@ -326,6 +327,7 @@ impl TUI {
         channel_label: Option<&str>,
         msgid: Option<&str>,
         sender_label: Option<&str>,
+        speaker_color: Option<u8>,
     ));
     delegate!(add_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));
     delegate!(remove_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));

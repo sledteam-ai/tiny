@@ -122,6 +122,7 @@ fn send_composition(
                         false,
                         None,
                         None,
+                        ui.speaker_color(src.serv_name(), &client.get_nick(), None, true),
                     );
                 }
                 return;

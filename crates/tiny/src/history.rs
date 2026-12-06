@@ -84,7 +84,9 @@ fn decode(ui: &UI, serv: &str, message: Msg) -> Option<HistoryEntry> {
         ),
         (recorded_name, _) => (recorded_name, body),
     };
+    let speaker_color = ui.speaker_color(serv, &nick, None, false);
     Some(HistoryEntry {
+        speaker_color,
         id,
         sender: nick,
         recorded_name,

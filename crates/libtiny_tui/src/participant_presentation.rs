@@ -94,7 +94,7 @@ impl TUI {
         is_action: bool,
     ) {
         self.add_privmsg_with_channel_label(
-            sender, msg, ts, target, highlight, is_action, None, None, None,
+            sender, msg, ts, target, highlight, is_action, None, None, None, None,
         )
     }
 
@@ -110,6 +110,7 @@ impl TUI {
         channel_label: Option<&str>,
         msgid: Option<&str>,
         sender_label: Option<&str>,
+        speaker_color: Option<u8>,
     ) {
         // Embedded newlines belong to this one logical message; separate add_privmsg calls must
         // remain separate even when their sender and timestamp match.
@@ -124,6 +125,7 @@ impl TUI {
                 channel_label,
                 msgid,
                 sender_label,
+                speaker_color,
             );
             return;
         }
@@ -140,9 +142,23 @@ impl TUI {
                 self.display_participant(target.serv_name().unwrap_or_default(), sender)
             })
             .to_owned();
+        let managed = !matches!(target, MsgTarget::Server { .. })
+            && self
+                .participant_labels
+                .as_ref()
+                .is_some_and(|(serv, _)| target.serv_name() == Some(serv.as_str()));
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget
-                .add_privmsg(sender, &label, msg, ts, highlight, is_action, msgid);
+            tab.widget.add_privmsg(
+                sender,
+                &label,
+                msg,
+                ts,
+                highlight,
+                is_action,
+                msgid,
+                managed,
+                speaker_color,
+            );
             if tab
                 .widget
                 .get_nick()
@@ -162,7 +178,7 @@ impl TUI {
         highlight: bool,
     ) {
         self.add_multiline_privmsg_with_channel_label(
-            sender, lines, ts, target, highlight, None, None, None,
+            sender, lines, ts, target, highlight, None, None, None, None,
         )
     }
 
@@ -177,6 +193,7 @@ impl TUI {
         channel_label: Option<&str>,
         msgid: Option<&str>,
         sender_label: Option<&str>,
+        speaker_color: Option<u8>,
     ) {
         let mut notifier = if let Some(serv) = target.serv_name() {
             self.get_tab_config(serv, target.chan_or_user_name())
@@ -190,9 +207,22 @@ impl TUI {
                 self.display_participant(target.serv_name().unwrap_or_default(), sender)
             })
             .to_owned();
+        let managed = !matches!(target, MsgTarget::Server { .. })
+            && self
+                .participant_labels
+                .as_ref()
+                .is_some_and(|(serv, _)| target.serv_name() == Some(serv.as_str()));
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
-            tab.widget
-                .add_multiline_privmsg(sender, &label, lines, ts, highlight, msgid);
+            tab.widget.add_multiline_privmsg(
+                sender,
+                &label,
+                lines,
+                ts,
+                highlight,
+                msgid,
+                managed,
+                speaker_color,
+            );
             if tab
                 .widget
                 .get_nick()

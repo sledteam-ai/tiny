@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{Layout, MessagingUI, MsgArea, SegStyle, Timestamp, OffsetDateTime};
+use super::{Layout, MessagingUI, MsgArea, OffsetDateTime, SegStyle, Timestamp};
 use crate::{HistoryCursor, HistoryEntry, msg_area::MessageIdentity};
 
 impl MessagingUI {
@@ -61,16 +61,19 @@ impl MessagingUI {
         highlight: bool,
         is_action: bool,
         msgid: Option<&str>,
+        managed: bool,
+        speaker_color: Option<u8>,
     ) {
         // Some bridges expose nicks only through chat. Keep completion working there.
         self.nicks.insert(sender);
         self.add_timestamp(ts.into());
-        let nick_color = self.get_nick_color(sender);
+        let nick_style = SegStyle::NickColor(self.get_nick_color(sender), managed, speaker_color);
         let identity = msgid.map(|id| Rc::new(MessageIdentity::new(id, ts)));
         self.msg_area
-            .write_chat(label, msg, nick_color, highlight, is_action, identity);
+            .write_chat(label, msg, nick_style, highlight, is_action, identity);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_multiline_privmsg(
         &mut self,
         sender: &str,
@@ -79,10 +82,12 @@ impl MessagingUI {
         ts: OffsetDateTime,
         highlight: bool,
         msgid: Option<&str>,
+        managed: bool,
+        speaker_color: Option<u8>,
     ) {
         self.nicks.insert(sender);
         self.add_timestamp(ts.into());
-        let nick_color = self.get_nick_color(sender);
+        let nick_style = SegStyle::NickColor(self.get_nick_color(sender), managed, speaker_color);
         let identity = msgid.map(|id| Rc::new(MessageIdentity::new(id, ts)));
         if self.msg_area.progressive_history() {
             self.msg_area.reserve_lines(lines.len() + 1);
@@ -90,7 +95,7 @@ impl MessagingUI {
         self.msg_area.write_multiline_chat(
             label,
             lines.iter().map(String::as_str),
-            nick_color,
+            nick_style,
             highlight,
             identity,
         );
@@ -125,15 +130,15 @@ impl MessagingUI {
 }
 
 impl MessagingUI {
-    pub(crate) fn insert_history(&mut self, entries: Vec<HistoryEntry>) {
-        let page = self.format_history(entries);
+    pub(crate) fn insert_history(&mut self, entries: Vec<HistoryEntry>, managed: bool) {
+        let page = self.format_history(entries, managed);
         let old_tail = self.msg_area.num_lines().checked_sub(1);
         self.msg_area.merge_history(page);
         self.update_history_activity(old_tail);
     }
 
-    pub(crate) fn prepend_history(&mut self, entries: Vec<HistoryEntry>) -> bool {
-        let page = self.format_history(entries);
+    pub(crate) fn prepend_history(&mut self, entries: Vec<HistoryEntry>, managed: bool) -> bool {
+        let page = self.format_history(entries, managed);
         let old_tail = self.msg_area.num_lines().checked_sub(1);
         if !self.msg_area.prepend_history(page) {
             return false;
@@ -158,24 +163,28 @@ impl MessagingUI {
         self.msg_area.history_boundary(cursor)
     }
 
-    fn format_history(&self, entries: Vec<HistoryEntry>) -> MsgArea {
+    fn format_history(&self, entries: Vec<HistoryEntry>, managed: bool) -> MsgArea {
         let mut page = self.msg_area.history_staging_area();
         for entry in entries {
             let identity = Rc::new(MessageIdentity::new(&entry.id, entry.timestamp));
             let timestamp = Timestamp::from(entry.timestamp).stamp();
-            let color = self.get_nick_color(&entry.sender);
+            let nick_style = SegStyle::NickColor(
+                self.get_nick_color(&entry.sender),
+                managed,
+                entry.speaker_color,
+            );
             let label = entry.recorded_name.as_deref().unwrap_or(&entry.sender);
             page.add_text(&timestamp, SegStyle::Timestamp);
             if entry.body.contains('\n') {
                 page.write_multiline_chat(
                     label,
                     entry.body.split('\n'),
-                    color,
+                    nick_style,
                     false,
                     Some(identity),
                 );
             } else {
-                page.write_chat(label, &entry.body, color, false, false, Some(identity));
+                page.write_chat(label, &entry.body, nick_style, false, false, Some(identity));
             }
         }
         page
@@ -202,24 +211,23 @@ impl MsgArea {
         &mut self,
         label: &str,
         msg: &str,
-        nick_color: usize,
+        nick_style: SegStyle,
         highlight: bool,
         is_action: bool,
         identity: Option<Rc<MessageIdentity>>,
     ) {
-        let nick_col_style = SegStyle::NickColor(nick_color);
         // actions are /me msgs so they don't show the nick in the nick column, but in the msg
         if is_action {
             let formatted_action = format_nick(self.layout(), "**");
             self.add_text(&formatted_action, SegStyle::UserMsg);
             // separator between nick and msg
             self.add_text("  ", SegStyle::Faded);
-            self.add_text(label, nick_col_style);
+            self.add_text(label, nick_style);
             // a space replacing the usual ':'
             self.add_text(" ", SegStyle::UserMsg);
         } else {
             let formatted_nick = format_nick(self.layout(), label);
-            self.add_text(&formatted_nick, nick_col_style);
+            self.add_text(&formatted_nick, nick_style);
             // separator between nick and msg
             self.add_text(": ", SegStyle::Faded);
         }
@@ -240,12 +248,12 @@ impl MsgArea {
         &mut self,
         label: &str,
         lines: impl IntoIterator<Item = &'a str>,
-        nick_color: usize,
+        nick_style: SegStyle,
         highlight: bool,
         identity: Option<Rc<MessageIdentity>>,
     ) {
         let formatted_nick = format_nick(self.layout(), label);
-        self.add_text(&formatted_nick, SegStyle::NickColor(nick_color));
+        self.add_text(&formatted_nick, nick_style);
         self.add_text(":", SegStyle::Faded);
         self.set_message_identity(identity.clone());
         self.flush_line();

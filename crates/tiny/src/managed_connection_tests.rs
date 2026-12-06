@@ -423,6 +423,7 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
             format!(":test BATCH +p chathistory {A}"),
             format!("@batch=p;msgid={historical};time=2024-05-10T12:00:00Z;sledteam/role-name=old :{ME}!u@h PRIVMSG {A} :role-{bot}: historical line"),
             format!("@batch=p;msgid={shared};time=2024-05-10T12:01:00Z;sledteam/role-name=old :{ME}!u@h PRIVMSG {A} :first live"),
+            format!("@batch=p;msgid=01J00000000000000000000043;time=2024-05-10T12:02:00Z;sledteam/role-name=recorded\\sbot :role-{bot}!u@h PRIVMSG {A} :historical reply"),
             "BATCH -p".into(),
         ]).await;
         wait_for(|| fixture.screen().contains("historical line")).await;
@@ -439,6 +440,20 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
             &format!("{ME}: untagged"),
         ] {
             assert!(screen.contains(text), "{text} missing from {screen}");
+        }
+        let buffer = fixture.tui.get_front_buffer();
+        for (utterance, color) in [
+            ("operator: first live", 14),
+            ("operator: current name: historical line", 14),
+            ("current name: bot reply", 11),
+            ("recorded bot: historical reply", 11),
+        ] {
+            let cells = buffer
+                .cells
+                .windows(utterance.chars().count())
+                .find(|cells| cells.iter().map(|cell| cell.ch).eq(utterance.chars()))
+                .unwrap_or_else(|| panic!("missing {utterance}"));
+            assert_eq!(cells[0].fg, color | termbox_simple::TB_BOLD);
         }
         assert_eq!(screen.matches("first live").count(), 1);
         assert!(!screen.contains("first-wire"));
