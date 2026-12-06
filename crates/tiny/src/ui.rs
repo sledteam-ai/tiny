@@ -1,5 +1,8 @@
 //! UI event handling
 
+#[path = "ui_participants.rs"]
+mod participants;
+
 use crate::cmd::run_cmd;
 use crate::config;
 use crate::sledserv::PendingRequests;
@@ -67,43 +70,12 @@ impl UI {
         }
     }
 
-    pub(crate) fn bind_managed_server(&mut self, serv: &str) {
-        self.managed_server = Some(serv.to_owned());
-        self.ui
-            .set_participant_labels(serv, self.sledteam_session.participants());
-    }
-
     pub(crate) fn is_managed_server(&self, serv: &str) -> bool {
         self.managed_server.as_deref() == Some(serv)
     }
 
     pub(crate) fn is_terrain(&self, serv: &str, channel: &ChanNameRef) -> bool {
         self.is_managed_server(serv) && self.sledteam_session.is_terrain(channel)
-    }
-
-    pub(crate) fn participant_name<'a>(&'a self, serv: &str, nick: &'a str) -> &'a str {
-        if self.is_managed_server(serv)
-            && let Some((_, label)) = self
-                .sledteam_session
-                .participants()
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(nick))
-        {
-            return label;
-        }
-        nick
-    }
-
-    pub(crate) fn resolve_participant(
-        &self,
-        serv: &str,
-        name: &str,
-    ) -> Result<Option<&str>, String> {
-        if self.is_managed_server(serv) {
-            self.sledteam_session.resolve_participant(name)
-        } else {
-            Ok(None)
-        }
     }
 
     pub(crate) fn take_initial_camp_hint(&self, serv: &str, channel: &ChanNameRef) -> bool {
@@ -143,6 +115,9 @@ impl UI {
 
     pub(crate) fn new_server_tab(&self, serv_name: &str, alias: Option<String>) {
         self.ui.new_server_tab(serv_name, alias);
+        if self.is_managed_server(serv_name) {
+            self.ui.focus_server_tab(serv_name);
+        }
         if let Some(logger) = &self.logger {
             logger.new_server_tab(serv_name);
         }
@@ -178,7 +153,7 @@ impl UI {
         highlight: bool,
         is_action: bool,
     ) {
-        self.add_conversation(sender, msg, ts, target, highlight, is_action, None);
+        self.add_conversation(sender, msg, ts, target, highlight, is_action, None, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -191,6 +166,7 @@ impl UI {
         highlight: bool,
         is_action: bool,
         msgid: Option<&str>,
+        sender_label: Option<&str>,
     ) {
         let channel_label = match target {
             MsgTarget::Chan { serv, chan } => Some(self.display_channel(serv, chan)),
@@ -205,12 +181,14 @@ impl UI {
             is_action,
             channel_label.as_deref(),
             msgid,
+            sender_label,
         );
         if let Some(logger) = self.conversation_logger(target) {
             logger.add_privmsg(sender, msg, ts, target, highlight, is_action);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_multiline_privmsg(
         &self,
         sender: &str,
@@ -219,6 +197,7 @@ impl UI {
         target: &MsgTarget,
         highlight: bool,
         msgid: Option<&str>,
+        sender_label: Option<&str>,
     ) {
         let channel_label = match target {
             MsgTarget::Chan { serv, chan } => Some(self.display_channel(serv, chan)),
@@ -232,6 +211,7 @@ impl UI {
             highlight,
             channel_label.as_deref(),
             msgid,
+            sender_label,
         );
         if let Some(logger) = self.conversation_logger(target) {
             for line in lines {
@@ -244,6 +224,21 @@ impl UI {
             return None;
         }
         self.logger.as_ref()
+    }
+
+    pub(crate) fn append_message_line(
+        &self,
+        target: &MsgTarget,
+        id: &str,
+        text: &str,
+        sender: &str,
+        ts: OffsetDateTime,
+    ) -> bool {
+        let appended = self.ui.append_message_line(target, id, text);
+        if appended && let Some(logger) = self.conversation_logger(target) {
+            logger.add_privmsg(sender, text, ts, target, false, false);
+        }
+        appended
     }
 
     delegate!(add_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));
@@ -269,7 +264,6 @@ impl UI {
     delegate_ui!(add_client_err_msg(msg: &str, target: &MsgTarget,));
     delegate_ui!(show_command_feedback(lines: &[String], target: &MsgTarget,));
     delegate_ui!(clear_nicks(serv: &str,));
-    delegate_ui!(set_nick(serv: &str, nick: &str,));
     delegate_ui!(set_tab_style(style: TabStyle, target: &MsgTarget,));
     delegate_ui!(user_tab_exists(serv_name: &str, nick: &str,) -> bool);
     delegate_ui!(get_tab_config(serv_name: &str, chan_name: Option<&ChanNameRef>,) -> TabConfig);

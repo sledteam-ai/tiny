@@ -6,6 +6,10 @@ use super::{Layout, MessagingUI, MsgArea, SegStyle, Timestamp, OffsetDateTime};
 use crate::{HistoryCursor, HistoryEntry, msg_area::MessageIdentity};
 
 impl MessagingUI {
+    pub(crate) fn append_message_line(&mut self, id: &str, text: &str) -> bool {
+        self.msg_area.append_message_line(id, text)
+    }
+
     /// Add a new line with the given timestamp (`ts`) if we're not already showing the timestamp.
     ///
     /// In compact layout this adds the indentation for the timestamp column if we're already

@@ -8,6 +8,20 @@ use time::OffsetDateTime;
 use super::{Notifier, TUI, Tab, Timestamp};
 
 impl TUI {
+    pub(crate) fn focus_server_tab(&mut self, serv: &str) {
+        if let Some(tab_idx) = self.find_serv_tab_idx(serv) {
+            self.select_tab(tab_idx);
+        }
+    }
+
+    pub(crate) fn append_message_line(&mut self, target: &MsgTarget, id: &str, text: &str) -> bool {
+        let mut appended = false;
+        self.apply_to_target(target, false, &mut |tab: &mut Tab, _| {
+            appended |= tab.widget.append_message_line(id, text);
+        });
+        appended
+    }
+
     pub(crate) fn set_participant_labels(&mut self, serv: &str, labels: &BTreeMap<String, String>) {
         self.participant_labels = Some((
             serv.to_owned(),
@@ -80,7 +94,7 @@ impl TUI {
         is_action: bool,
     ) {
         self.add_privmsg_with_channel_label(
-            sender, msg, ts, target, highlight, is_action, None, None,
+            sender, msg, ts, target, highlight, is_action, None, None, None,
         )
     }
 
@@ -95,6 +109,7 @@ impl TUI {
         is_action: bool,
         channel_label: Option<&str>,
         msgid: Option<&str>,
+        sender_label: Option<&str>,
     ) {
         // Embedded newlines belong to this one logical message; separate add_privmsg calls must
         // remain separate even when their sender and timestamp match.
@@ -108,6 +123,7 @@ impl TUI {
                 highlight,
                 channel_label,
                 msgid,
+                sender_label,
             );
             return;
         }
@@ -119,8 +135,10 @@ impl TUI {
         } else {
             Notifier::default()
         };
-        let label = self
-            .display_participant(target.serv_name().unwrap_or_default(), sender)
+        let label = sender_label
+            .unwrap_or_else(|| {
+                self.display_participant(target.serv_name().unwrap_or_default(), sender)
+            })
             .to_owned();
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
             tab.widget
@@ -144,7 +162,7 @@ impl TUI {
         highlight: bool,
     ) {
         self.add_multiline_privmsg_with_channel_label(
-            sender, lines, ts, target, highlight, None, None,
+            sender, lines, ts, target, highlight, None, None, None,
         )
     }
 
@@ -158,6 +176,7 @@ impl TUI {
         highlight: bool,
         channel_label: Option<&str>,
         msgid: Option<&str>,
+        sender_label: Option<&str>,
     ) {
         let mut notifier = if let Some(serv) = target.serv_name() {
             self.get_tab_config(serv, target.chan_or_user_name())
@@ -166,8 +185,10 @@ impl TUI {
         } else {
             Notifier::default()
         };
-        let label = self
-            .display_participant(target.serv_name().unwrap_or_default(), sender)
+        let label = sender_label
+            .unwrap_or_else(|| {
+                self.display_participant(target.serv_name().unwrap_or_default(), sender)
+            })
             .to_owned();
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
             tab.widget

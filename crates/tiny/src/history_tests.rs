@@ -32,12 +32,13 @@ const LAST: &str = "01J00000000000000000000014";
 const WAIT: Duration = Duration::from_secs(3);
 pub(crate) const WIDTH: u16 = 100;
 const HEIGHT: u16 = 18;
-const CAPABILITIES: &str = "batch draft/multiline=max-bytes=16384,max-lines=64 message-tags server-time draft/chathistory echo-message";
+pub(crate) const CAPABILITIES: &str = "batch draft/multiline=max-bytes=16384,max-lines=64 message-tags server-time draft/chathistory echo-message";
 
 pub(crate) struct Fixture {
     pub(crate) ui: UI,
     pub(crate) tui: TUI,
     pub(crate) client: Client,
+    listener: TcpListener,
     read: Lines<BufReader<OwnedReadHalf>>,
     write: OwnedWriteHalf,
     input: mpsc::Sender<term_input::Event>,
@@ -61,9 +62,12 @@ impl Fixture {
         Self::start(capabilities, session, Vec::new()).await
     }
 
-    pub(crate) async fn connect_with_autojoin(session: SledteamSession) -> Self {
+    pub(crate) async fn connect_with_autojoin(
+        session: SledteamSession,
+        capabilities: &str,
+    ) -> Self {
         let auto_join = crate::session_autojoin(&[], Some(&session));
-        Self::start("", session, auto_join).await
+        Self::start(capabilities, session, auto_join).await
     }
 
     async fn start(capabilities: &str, session: SledteamSession, auto_join: Vec<ChanName>) -> Self {
@@ -84,21 +88,18 @@ impl Fixture {
         let mut ui = UI::new(tui.clone(), Some(logger), session);
         ui.bind_managed_server(SERV);
         ui.new_server_tab(SERV, None);
-        let (client, events) = Client::new_fixed_nick(
-            ServerInfo {
-                addr: SERV.to_owned(),
-                port,
-                tls: false,
-                pass: None,
-                user: None,
-                realname: "Tiny test".to_owned(),
-                nicks: vec![ME.to_owned()],
-                auto_join,
-                nickserv_ident: None,
-                sasl_auth: None,
-            },
-            ME,
-        );
+        let (client, events) = crate::managed_connection::connect(ServerInfo {
+            addr: SERV.to_owned(),
+            port,
+            tls: false,
+            pass: None,
+            user: None,
+            realname: "Tiny test".to_owned(),
+            nicks: vec![ME.to_owned()],
+            auto_join,
+            nickserv_ident: None,
+            sasl_auth: None,
+        });
         tokio::task::spawn_local(conn::task(events, ui.clone(), Box::new(client.clone())));
         tokio::task::spawn_local(crate::ui::task(
             crate::config::Defaults {
@@ -117,38 +118,62 @@ impl Fixture {
             ui,
             tui,
             client,
+            listener,
             read: BufReader::new(read).lines(),
             write,
             input,
             logs,
         };
-        fixture.until(|line| line == "CAP LS 302").await;
+        fixture.register(capabilities).await;
         fixture
-            .send(&[format!(":test CAP * LS :{capabilities}")])
-            .await;
-        if !capabilities.is_empty() {
-            let request = fixture.until(|line| line.starts_with("CAP REQ :")).await;
-            let caps = request.strip_prefix("CAP REQ :").unwrap();
-            if capabilities == CAPABILITIES {
-                for required in [
-                    "batch",
-                    "draft/multiline",
-                    "message-tags",
-                    "server-time",
-                    "draft/chathistory",
-                    "echo-message",
-                ] {
-                    assert!(
-                        caps.split_whitespace().any(|cap| cap == required),
-                        "{request}"
-                    );
-                }
-            }
-            fixture.send(&[format!(":test CAP * ACK :{caps}")]).await;
+    }
+
+    async fn register(&mut self, capabilities: &str) {
+        assert_eq!(self.until(|_| true).await, "CAP LS 302");
+        self.send(&[format!(
+            ":test CAP * LS :sledteam/musher message-tags {capabilities}"
+        )])
+        .await;
+        let nick = self
+            .until(|_| true)
+            .await
+            .strip_prefix("NICK ")
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            self.until(|_| true).await,
+            format!("USER {nick} 8 * :Tiny test")
+        );
+        let request = self.until(|_| true).await;
+        let caps = request.strip_prefix("CAP REQ :").unwrap();
+        for required in ["sledteam/musher", "message-tags"] {
+            assert!(
+                caps.split_whitespace().any(|cap| cap == required),
+                "{request}"
+            );
         }
-        fixture.until(|line| line == "CAP END").await;
-        fixture.send(&[format!(":test 001 {ME} :Welcome")]).await;
-        fixture
+        self.send(&[format!(":test CAP * ACK :{caps}")]).await;
+        assert_eq!(self.until(|_| true).await, "CAP END");
+        self.send(&[format!(":test 001 {nick} :Welcome")]).await;
+        wait_for(|| self.client.is_nick_accepted()).await;
+        assert_eq!(self.client.get_nick(), nick);
+    }
+
+    pub(crate) async fn reconnect(&mut self, capabilities: &str) {
+        self.write.shutdown().await.unwrap();
+        self.client.reconnect(None);
+        let (stream, _) = timeout(WAIT, self.listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let (read, write) = stream.into_split();
+        self.read = BufReader::new(read).lines();
+        self.write = write;
+        self.register(capabilities).await;
+    }
+
+    pub(crate) fn nick(&self) -> String {
+        self.client.get_nick()
     }
 
     pub(crate) async fn until(&mut self, predicate: impl Fn(&str) -> bool) -> String {
@@ -174,10 +199,11 @@ impl Fixture {
     }
 
     pub(crate) async fn join(&mut self, channel: &str) {
-        self.send(&[format!(":{ME}!u@h JOIN {channel}")]).await;
+        self.send(&[format!(":{}!u@h JOIN {channel}", self.nick())])
+            .await;
     }
 
-    async fn expect_history(&mut self, channel: &str) {
+    pub(crate) async fn expect_history(&mut self, channel: &str) {
         let request = self.until(|line| line.starts_with("CHATHISTORY ")).await;
         assert_eq!(request, format!("CHATHISTORY LATEST {channel} * 20"));
     }
@@ -194,7 +220,7 @@ impl Fixture {
         self.input.send(term_input::Event::Key(key)).await.unwrap();
     }
 
-    async fn expect_no_history(&mut self) {
+    pub(crate) async fn expect_no_history(&mut self) {
         self.send(&["PING :barrier"]).await;
         let next = self
             .until(|line| line.starts_with("CHATHISTORY ") || line == "PONG barrier")
@@ -282,7 +308,7 @@ fn history_playback_routes_to_tabs_and_merges_live_utterances() {
             live.clone(),
             format!("@batch=m;draft/multiline-concat :retired!u@h PRIVMSG {A} :ped  "),
             format!("@batch=m :retired!u@h PRIVMSG {A} :"),
-            format!("@batch=m :retired!u@h PRIVMSG {A} :{ME} historical mention"),
+            format!("@batch=m :retired!u@h PRIVMSG {A} :{ME} historical mention", ME = fixture.nick()),
             format!("@batch=m :retired!u@h PRIVMSG {A} :"),
             "@batch=a :test BATCH -m".to_owned(),
             format!("@batch=a :ghost!u@h JOIN {A}"),
@@ -348,7 +374,7 @@ fn history_playback_routes_to_tabs_and_merges_live_utterances() {
             "{screen}"
         );
         assert_eq!(screen.matches("live-tail").count(), 1, "{screen}");
-        let historical_mention = format!("{ME} historical mention");
+        let historical_mention = format!("{ME} historical mention", ME = fixture.nick());
         let positions = [
             "same words",
             "live-middle",
@@ -554,31 +580,5 @@ fn progressive_history_anchors_rows_and_retries_from_the_last_complete_page() {
         wait_for(|| fixture.screen().contains("final-00")).await;
         fixture.expect_no_history().await;
         assert_eq!(fixture.cursor(A).unwrap().oldest_id.as_deref(), Some(FINAL));
-    });
-}
-
-#[test]
-fn forced_terrain_part_shows_reason_and_preserves_the_conversation() {
-    run(async {
-        let mut fixture = Fixture::connect("").await;
-        fixture.join(A).await;
-        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
-        fixture
-            .send(&[format!(":{PEER}!u@h PRIVMSG {A} :previous conversation")])
-            .await;
-        wait_for(|| fixture.screen().contains("previous conversation")).await;
-
-        let reason = "Mushbot disconnected; Terrain conversation closed";
-        fixture
-            .send(&[format!(":{ME}!u@h PART {A} :{reason}")])
-            .await;
-        wait_for(|| fixture.screen().contains(reason)).await;
-        assert!(fixture.screen().contains("previous conversation"));
-        assert!(!fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A)));
-
-        joins::join_canonical(&fixture.client, &fixture.ui, SERV, &A[1..]);
-        fixture.until(|line| line == format!("JOIN {A}")).await;
-        fixture.join(A).await;
-        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
     });
 }

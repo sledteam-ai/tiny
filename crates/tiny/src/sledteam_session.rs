@@ -154,6 +154,13 @@ impl SledteamSession {
         &self.participants
     }
 
+    pub(crate) fn role_label(&self, role: &str) -> Option<&str> {
+        is_canonical_ulid(role)
+            .then(|| self.participants.get(&format!("role-{role}")))
+            .flatten()
+            .map(String::as_str)
+    }
+
     /// Exact nicknames take precedence. Labels are useful only when unique.
     pub(crate) fn resolve_participant(&self, name: &str) -> Result<Option<&str>, String> {
         if let Some(nick) = self

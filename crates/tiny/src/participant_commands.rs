@@ -68,13 +68,15 @@ fn msg(args: CmdArgs) {
         }
     } else {
         let serv = src.serv_name();
+        let own_nick =
+            find_client(clients, serv).map_or_else(String::new, |client| client.get_nick());
         let target = if [crate::sledserv::NICK, "nickserv", "chanserv"]
             .iter()
             .any(|nick| nick.eq_ignore_ascii_case(target))
         {
             target
         } else {
-            match ui.resolve_participant(serv, target) {
+            match ui.resolve_participant(serv, target, &own_nick) {
                 Ok(resolved) => resolved.unwrap_or(target),
                 Err(error) => {
                     ui.add_client_err_msg(&error, &MsgTarget::CurrentTab);
@@ -120,8 +122,10 @@ fn names(args: CmdArgs) {
     if let MsgSource::Chan { ref serv, ref chan } = src {
         let nicks_vec = client.get_chan_nicks(chan);
         let target = MsgTarget::Chan { serv, chan };
+        let own_nick = client.get_nick();
         let display = |nick: &str| {
-            let name = ui.participant_name(serv, nick);
+            let name =
+                ui.conversation_label(serv, nick, None, nick.eq_ignore_ascii_case(&own_nick));
             if name == nick {
                 nick.to_owned()
             } else {
@@ -138,7 +142,7 @@ fn names(args: CmdArgs) {
                 &target,
             );
         } else {
-            let nick = match ui.resolve_participant(serv, words[0]) {
+            let nick = match ui.resolve_participant(serv, words[0], &own_nick) {
                 Ok(nick) => nick.unwrap_or(words[0]),
                 Err(error) => {
                     ui.add_client_err_msg(&error, &target);
@@ -180,7 +184,7 @@ fn nick(args: CmdArgs) {
         if let Some(client) = find_client(clients, src.serv_name()) {
             if ui.is_managed_server(src.serv_name()) {
                 ui.add_client_err_msg(
-                    "The managed Sledteam nickname is fixed",
+                    "Tiny chooses a nickname for each managed Vocal connection",
                     &MsgTarget::CurrentTab,
                 );
             } else {

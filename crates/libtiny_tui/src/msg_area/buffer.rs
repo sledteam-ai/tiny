@@ -18,6 +18,22 @@ impl MsgArea {
         self.line_buf.identity = identity;
     }
 
+    pub(crate) fn append_message_line(&mut self, id: &str, text: &str) -> bool {
+        let Some(identity) = self
+            .lines
+            .back()
+            .and_then(|line| line.identity.as_ref())
+            .filter(|identity| identity.id.as_ref() == id)
+            .cloned()
+        else {
+            return false;
+        };
+        self.add_text(text, SegStyle::UserMsg);
+        self.set_message_identity(Some(identity));
+        self.flush_line();
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn message_ids(&self) -> Vec<Option<&str>> {
         self.lines

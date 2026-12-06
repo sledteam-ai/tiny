@@ -61,7 +61,7 @@ fn send_composition(
                 for line in &lines {
                     if ui.is_managed_server(src.serv_name()) && raw_nick_command(line) {
                         ui.add_client_err_msg(
-                            "The managed Sledteam nickname is fixed",
+                            "Tiny chooses a nickname for each managed Vocal connection",
                             &MsgTarget::CurrentTab,
                         );
                     } else {
@@ -84,7 +84,7 @@ fn send_composition(
         && !is_action
         && let Some((name, message)) = lines[0].trim_start().split_once(':')
     {
-        match ui.resolve_participant(src.serv_name(), name) {
+        match ui.resolve_participant(src.serv_name(), name, &client.get_nick()) {
             Ok(Some(nick)) if name != nick => {
                 let mut replacement = lines.clone();
                 let indent = lines[0].len() - lines[0].trim_start().len();
@@ -120,6 +120,7 @@ fn send_composition(
                         clock::now(),
                         &ui_target,
                         false,
+                        None,
                         None,
                     );
                 }

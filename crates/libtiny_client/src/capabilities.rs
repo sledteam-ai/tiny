@@ -1,5 +1,11 @@
 use super::{SASLAuth, Sender, StateInner, wire};
 
+#[derive(Clone, Copy)]
+pub(crate) struct Registration {
+    pub nickname: fn() -> String,
+    pub required_capabilities: &'static [&'static str],
+}
+
 #[derive(Default)]
 pub(super) struct HistoryCaps {
     message_tags: bool,
@@ -23,6 +29,69 @@ impl HistoryCaps {
 }
 
 impl StateInner {
+    pub(super) fn registration_error(&self, msg: &wire::Msg) -> Option<String> {
+        let required = self.registration?.required_capabilities;
+        if self.nick_accepted {
+            return None;
+        }
+        match &msg.cmd {
+            wire::Cmd::CAP {
+                subcommand,
+                continuation,
+                params,
+                ..
+            } => match subcommand.as_str() {
+                "LS" if !continuation => required
+                    .iter()
+                    .find(|name| {
+                        !self
+                            .cap_ls
+                            .iter()
+                            .chain(params)
+                            .any(|cap| cap_name(cap) == **name)
+                    })
+                    .map(|name| {
+                        format!("Server does not advertise required IRC capability {name}.")
+                    }),
+                "ACK" if self.introduced => required
+                    .iter()
+                    .find(|name| !params.iter().any(|cap| cap == **name))
+                    .map(|name| {
+                        format!("Server did not acknowledge required IRC capability {name}.")
+                    }),
+                "NAK" => Some(format!(
+                    "Server refused IRC registration capabilities (required: {}).",
+                    required.join(", ")
+                )),
+                _ => None,
+            },
+            wire::Cmd::Reply { num: 421, params }
+                if params
+                    .get(1)
+                    .is_some_and(|command| command.eq_ignore_ascii_case("CAP")) =>
+            {
+                Some("Server does not support IRC capability negotiation.".into())
+            }
+            wire::Cmd::Reply { num: 1, params } => {
+                if !self.required_acknowledged {
+                    Some("Server completed IRC registration without acknowledging the required capabilities.".into())
+                } else if params.first() != Some(&self.current_nick) {
+                    Some(format!(
+                        "Server did not register the requested IRC nickname {}.",
+                        self.current_nick
+                    ))
+                } else {
+                    None
+                }
+            }
+            wire::Cmd::Reply { num: 432, .. } => Some(format!(
+                "Server rejected IRC nickname {}.",
+                self.current_nick
+            )),
+            _ => None,
+        }
+    }
+
     pub(super) fn handle_cap(
         &mut self,
         subcommand: &str,
@@ -44,6 +113,12 @@ impl StateInner {
         }
         match subcommand {
             "ACK" => {
+                if self.registration.is_some() {
+                    if !self.introduced {
+                        return;
+                    }
+                    self.required_acknowledged = true;
+                }
                 if params.iter().any(|cap| cap_name(cap) == "sasl") {
                     if let Some(sasl) = &self.server_info.sasl_auth {
                         let msg = match sasl {
@@ -95,6 +170,13 @@ impl StateInner {
                 }
                 if self.server_info.sasl_auth.is_some() && has_cap("sasl") {
                     requested.push("sasl");
+                }
+                if let Some(registration) = self.registration {
+                    for name in registration.required_capabilities {
+                        if !requested.contains(name) {
+                            requested.push(name);
+                        }
+                    }
                 }
 
                 if requested.is_empty() {

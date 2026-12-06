@@ -1,4 +1,4 @@
-//! Present conversational IRC events with their wire identity.
+//! Present conversational IRC events with separate connection addresses and speaker labels.
 
 use std::borrow::Cow;
 
@@ -21,6 +21,7 @@ pub(crate) fn show(
     is_multiline: bool,
     msgid: Option<&str>,
     server_time: Option<&str>,
+    role: Option<&str>,
 ) {
     let Some(prefix) = prefix else {
         debug!("PRIVMSG without prefix: {msg:?}");
@@ -39,8 +40,13 @@ pub(crate) fn show(
         ));
     }
     let own = !matches!(prefix, Pfx::Server(_)) && sender.eq_ignore_ascii_case(&nick);
+    let managed = ui.is_managed_server(serv);
     if let wire::MsgTarget::User(target) = &target {
-        if sender.eq_ignore_ascii_case(crate::sledserv::NICK)
+        let sledserv = sender.eq_ignore_ascii_case(crate::sledserv::NICK);
+        if managed && sledserv && !target.eq_ignore_ascii_case(&nick) {
+            return;
+        }
+        if sledserv
             && target.eq_ignore_ascii_case(&nick)
             && !is_notice
             && ctcp.is_none()
@@ -69,22 +75,34 @@ pub(crate) fn show(
         return;
     }
 
+    // Vocal repeats the same ID on consecutive fallback fragments when the
+    // recipient lacks multiline. Keep the body lines under the first sender row.
+    let fallback_id = msgid.filter(|id| {
+        managed
+            && !is_multiline
+            && ctcp.is_none()
+            && !client.receives_multiline()
+            && crate::sledteam_session::is_canonical_ulid(id)
+    });
+    let ts = server_time
+        .filter(|_| managed)
+        .and_then(crate::history::server_time)
+        .unwrap_or_else(|| timestamp(msgid, managed));
     if let wire::MsgTarget::Chan(chan) = &target
         && ui.is_terrain(serv, chan)
         && let Some(id) = msgid.filter(|id| crate::sledteam_session::is_canonical_ulid(id))
         && ui.has_channel_message(serv, chan, id)
     {
+        if let Some(id) = fallback_id {
+            ui.append_message_line(&MsgTarget::Chan { serv, chan }, id, msg, sender, ts);
+        }
         if trace_bop {
             trace_first_run_reply(format_args!("reply_already_present msgid={id}"));
         }
         return;
     }
 
-    let managed = ui.is_managed_server(serv);
-    let ts = server_time
-        .filter(|_| managed)
-        .and_then(crate::history::server_time)
-        .unwrap_or_else(|| timestamp(msgid, managed));
+    let label = ui.conversation_label(serv, sender, role, own);
     let mut text = Cow::Borrowed(msg);
     let (target, sender, highlight, style) = match &target {
         wire::MsgTarget::Chan(chan) => {
@@ -99,7 +117,7 @@ pub(crate) fn show(
                 ui.add_mention(
                     &format!(
                         "{} in {}:{}: {}",
-                        ui.participant_name(serv, sender),
+                        label,
                         serv,
                         ui.display_channel(serv, chan),
                         msg
@@ -144,12 +162,31 @@ pub(crate) fn show(
         }
     };
 
+    let label = if matches!(prefix, Pfx::Server(_)) {
+        sender
+    } else {
+        label
+    };
+    if let Some(id) = fallback_id
+        && ui.append_message_line(&target, id, msg, sender, ts)
+    {
+        return;
+    }
     let is_action = ctcp == Some(CTCP::Action);
     if is_multiline && !is_action {
         let lines = text.split('\n').map(str::to_owned).collect::<Vec<_>>();
-        ui.add_multiline_privmsg(sender, &lines, ts, &target, highlight, msgid);
+        ui.add_multiline_privmsg(sender, &lines, ts, &target, highlight, msgid, Some(label));
     } else {
-        ui.add_conversation(sender, &text, ts, &target, highlight, is_action, msgid);
+        ui.add_conversation(
+            sender,
+            &text,
+            ts,
+            &target,
+            highlight,
+            is_action,
+            msgid,
+            Some(label),
+        );
     }
     ui.set_tab_style(style, &target);
     if trace_bop {

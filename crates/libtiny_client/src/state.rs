@@ -2,6 +2,9 @@
 
 #[path = "capabilities.rs"]
 mod capabilities;
+#[path = "state_events.rs"]
+mod events;
+pub(super) use capabilities::Registration;
 
 use crate::{Cmd, Event, ServerInfo};
 use crate::{SASLAuth, utils};
@@ -15,8 +18,7 @@ use std::rc::Rc;
 
 use tokio::sync::mpsc::{Receiver, Sender};
 use tokio::time::{Duration, timeout};
-use tokio_stream::StreamExt;
-use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
 #[derive(Clone)]
 pub struct State {
@@ -30,8 +32,20 @@ impl State {
         }
     }
 
+    pub(crate) fn set_registration(&self, registration: Option<Registration>) {
+        self.inner.borrow_mut().registration = registration;
+    }
+
+    pub(crate) fn registration_error(&self, msg: &Msg) -> Option<String> {
+        self.inner.borrow().registration_error(msg)
+    }
+
     pub(crate) fn reset(&self) {
         self.inner.borrow_mut().reset()
+    }
+
+    pub(crate) fn mark_disconnected(&self) {
+        self.inner.borrow_mut().nick_accepted = false;
     }
 
     pub(crate) fn send_ping(&self, snd_irc_msg: &mut Sender<String>) {
@@ -166,6 +180,8 @@ struct StateInner {
 
     /// Connection-scoped IRCv3 capability negotiation state.
     cap_ls: Vec<String>,
+    registration: Option<Registration>,
+    required_acknowledged: bool,
     history_caps: capabilities::HistoryCaps,
     advertised_multiline_limits: Option<(usize, usize)>,
     batch_negotiated: bool,
@@ -272,6 +288,8 @@ impl StateInner {
             usermask: None,
             nick_accepted: false,
             cap_ls: Vec::new(),
+            registration: None,
+            required_acknowledged: false,
             history_caps: Default::default(),
             advertised_multiline_limits: None,
             batch_negotiated: false,
@@ -287,7 +305,11 @@ impl StateInner {
         self.nick_accepted = false;
         self.nicks.clone_from(&self.server_info.nicks);
         self.current_nick_idx = 0;
-        self.current_nick.clone_from(&self.nicks[0]);
+        if let Some(registration) = self.registration {
+            self.current_nick = (registration.nickname)();
+        } else {
+            self.current_nick.clone_from(&self.nicks[0]);
+        }
         // Only reset the values here; the key set will be used to join channels
         for chan in &mut self.chans {
             chan.reset();
@@ -295,6 +317,7 @@ impl StateInner {
         self.servername = None;
         self.usermask = None;
         self.cap_ls.clear();
+        self.required_acknowledged = false;
         self.history_caps = Default::default();
         self.advertised_multiline_limits = None;
         self.batch_negotiated = false;
@@ -320,7 +343,12 @@ impl StateInner {
         snd_irc_msg
             .try_send(wire::nick(&self.current_nick))
             .unwrap();
-        let user = self.server_info.user.as_ref().unwrap_or(&self.nicks[0]);
+        let default_user = if self.registration.is_some() {
+            &self.current_nick
+        } else {
+            &self.nicks[0]
+        };
+        let user = self.server_info.user.as_ref().unwrap_or(default_user);
         snd_irc_msg
             .try_send(wire::user(user, &self.server_info.realname))
             .unwrap();
@@ -341,6 +369,10 @@ impl StateInner {
     }
 
     fn get_next_nick(&mut self) -> &str {
+        if let Some(registration) = self.registration {
+            self.current_nick = (registration.nickname)();
+            return &self.current_nick;
+        }
         self.current_nick_idx += 1;
         // debug!("current_nick_idx: {}", self.current_nick_idx);
         if self.current_nick_idx >= self.nicks.len() {
@@ -355,384 +387,6 @@ impl StateInner {
                 .clone_from(&self.nicks[self.current_nick_idx]);
         }
         &self.current_nick
-    }
-
-    fn update(
-        &mut self,
-        msg: &mut Msg,
-        snd_ev: &mut Sender<Event>,
-        snd_irc_msg: &mut Sender<String>,
-    ) {
-        let Msg { pfx, cmd, .. } = msg;
-
-        use wire::Cmd::*;
-        match cmd {
-            // PING: Send PONG
-            PING { server } => {
-                snd_irc_msg.try_send(wire::pong(server)).unwrap();
-            }
-
-            // JOIN: If this is us then update usermask if possible, create the channel state. If
-            // someone else add the nick to channel.
-            JOIN { chan } => {
-                match pfx {
-                    Some(Pfx::User { nick, user }) if nick == &self.current_nick => {
-                        // Set usermask
-                        let usermask = format!("{nick}!{user}");
-                        self.usermask = Some(usermask);
-                    }
-                    _ => {}
-                }
-
-                match pfx {
-                    Some(Pfx::User { nick, .. }) | Some(Pfx::Ambiguous(nick)) => {
-                        if nick == &self.current_nick {
-                            // We joined a channel, initialize channel state
-                            match utils::find_idx(&self.chans, |c| &c.name == chan) {
-                                None => {
-                                    let mut chan = Chan::new(chan.to_owned());
-                                    // Since nick was found in the prefix, we are in the channel
-                                    chan.join_state = JoinState::Joined;
-                                    self.chans.push(chan);
-                                }
-                                Some(chan_idx) => {
-                                    // This happens because we initialize channel states for channels
-                                    // that we will join on connection when the client is first created
-                                    let chan = &mut self.chans[chan_idx];
-                                    chan.join_state = JoinState::Joined;
-                                    chan.nicks.clear();
-                                }
-                            }
-                        } else {
-                            match utils::find_idx(&self.chans, |c| &c.name == chan) {
-                                Some(chan_idx) => {
-                                    self.chans[chan_idx]
-                                        .nicks
-                                        .insert(wire::drop_nick_prefix(nick).to_owned());
-                                }
-                                None => {
-                                    debug!("Can't find channel state for JOIN: {cmd:?}");
-                                }
-                            }
-                        }
-                    }
-                    Some(Pfx::Server(_)) | None => {}
-                }
-            }
-
-            // PART: If this is us remove the channel state. Otherwise remove the nick from the
-            // channel.
-            PART { chan, .. } => match pfx {
-                Some(Pfx::User { nick, .. }) | Some(Pfx::Ambiguous(nick)) => {
-                    if nick == &self.current_nick {
-                        match utils::find_idx(&self.chans, |c| &c.name == chan) {
-                            None => {
-                                debug!("Can't find channel state: {}", chan.display());
-                            }
-                            Some(chan_idx) => {
-                                self.chans.remove(chan_idx);
-                            }
-                        }
-                    } else {
-                        match utils::find_idx(&self.chans, |c| &c.name == chan) {
-                            Some(chan_idx) => {
-                                self.chans[chan_idx]
-                                    .nicks
-                                    .remove(wire::drop_nick_prefix(nick));
-                            }
-                            None => {
-                                debug!("Can't find channel state for PART: {cmd:?}");
-                            }
-                        }
-                    }
-                }
-                Some(Pfx::Server(_)) | None => {}
-            },
-
-            // QUIT: Update the `chans` field for the channels that the user was in
-            QUIT { chans, .. } => {
-                let nick = match pfx {
-                    Some(Pfx::User { nick, .. }) | Some(Pfx::Ambiguous(nick)) => nick,
-                    Some(Pfx::Server(_)) | None => {
-                        return;
-                    }
-                };
-                for chan in self.chans.iter_mut() {
-                    if chan.nicks.contains(nick) {
-                        chans.push(chan.name.to_owned());
-                        chan.nicks.remove(nick);
-                    }
-                }
-            }
-
-            // 396: Try to set usermask.
-            Reply { num: 396, params } => {
-                // :hobana.freenode.net 396 osa1 haskell/developer/osa1
-                // :is now your hidden host (set by services.)
-                if params.len() == 3 {
-                    let usermask =
-                        format!("{}!~{}@{}", self.current_nick, self.nicks[0], params[1]);
-                    self.usermask = Some(usermask);
-                }
-            }
-
-            // Reply 477 when user needs to be identified with NickServ to join a channel
-            // ex. Reply { num: 477, params: ["<your_nick>", "<channel name>", "<Server reply message>"] }
-            Reply { num: 477, params } => {
-                // Only try to automatically rejoin if nickserv_ident is configured
-                if let (Some(channel), Some(msg_477)) = (params.get(1), params.get(2)) {
-                    let channel = ChanNameRef::new(channel);
-                    snd_ev
-                        .try_send(Event::Msg(wire::Msg {
-                            tags: Vec::new(),
-                            pfx: pfx.clone(),
-                            cmd: wire::Cmd::PRIVMSG {
-                                ctcp: None,
-                                is_notice: true,
-                                msg: msg_477.clone(),
-                                target: wire::MsgTarget::Chan(channel.to_owned()),
-                            },
-                        }))
-                        .unwrap();
-                    // Get channel name from params
-                    if self.nickserv_ident.is_some() {
-                        // Helper for creating an event
-                        let create_message = |msg: String| Event::ChannelJoinError {
-                            chan: channel.to_owned(),
-                            msg,
-                        };
-                        // Find channel in self.chans
-                        if let Some(idx) = utils::find_idx(&self.chans, |c| c.name == *channel) {
-                            let chan = &mut self.chans[idx];
-                            // Retry joining channel if retries are available
-                            if let Some(retries) = chan.retry_join() {
-                                let retry_msg = format!(
-                                    "Attempting to rejoin {} in 10 seconds... ({}/{})",
-                                    channel.display(),
-                                    MAX_JOIN_RETRIES - retries,
-                                    MAX_JOIN_RETRIES
-                                );
-                                snd_ev.try_send(create_message(retry_msg)).unwrap();
-                                let snd_irc_msg = snd_irc_msg.clone();
-                                // Spawn task and delay rejoin to give NickServ time to identify nick
-                                let (snd_abort, rcv_abort) = tokio::sync::mpsc::channel(1);
-                                match &mut chan.join_state {
-                                    JoinState::NotJoined => chan.set_joining(snd_abort),
-                                    JoinState::Joining { stop_task, .. } => *stop_task = snd_abort,
-                                    JoinState::Joined => {
-                                        error!("Unexpected JoinState for channel.");
-                                        return;
-                                    }
-                                }
-                                tokio::task::spawn_local(retry_channel_join(
-                                    channel.to_owned(),
-                                    snd_irc_msg,
-                                    rcv_abort,
-                                ));
-                            } else {
-                                // No more retries
-                                let no_retries_msg =
-                                    format!("Unable to join {}.", channel.display());
-                                snd_ev.try_send(create_message(no_retries_msg)).unwrap();
-                            }
-                        } else {
-                            warn!("Could not find channel in server state channel list.");
-                        }
-                    } else {
-                        debug!("Received 477 reply but nickserv_ident is not configured.");
-                    }
-                } else {
-                    warn!("Could not parse 477 reply: {cmd:?}");
-                }
-            }
-
-            // 302: Try to set usermask.
-            Reply { num: 302, params } => {
-                // 302 RPL_USERHOST
-                // :ircd.stealth.net 302 yournick :syrk=+syrk@millennium.stealth.net
-                //
-                // We know there will be only one nick because /userhost cmd sends
-                // one parameter (our nick)
-                //
-                // Example args: ["osa1", "osa1=+omer@moz-s8a.9ac.93.91.IP "]
-
-                let param = &params[1];
-                match param.find('=') {
-                    None => {
-                        warn!("Could not parse 302 RPL_USERHOST to set usermask.");
-                    }
-                    Some(mut i) => {
-                        if param.as_bytes().get(i + 1) == Some(&b'+')
-                            || param.as_bytes().get(i + 1) == Some(&b'-')
-                        {
-                            i += 1;
-                        }
-                        let usermask = param[i..].trim();
-                        self.usermask = Some(usermask.to_owned());
-                    }
-                }
-            }
-
-            // RPL_WELCOME: Start introduction sequence and NickServ authentication.
-            Reply { num: 001, .. } => {
-                snd_ev.try_send(Event::Connected).unwrap();
-                snd_ev
-                    .try_send(Event::NickChange {
-                        new_nick: self.current_nick.clone(),
-                    })
-                    .unwrap();
-                self.nick_accepted = true;
-                if let Some(ref pwd) = self.nickserv_ident {
-                    snd_irc_msg
-                        .try_send(wire::privmsg("NickServ", &format!("identify {pwd}")))
-                        .unwrap();
-                }
-            }
-
-            // RPL_YOURHOST: Set servername
-            Reply { num: 002, params } => {
-                // 002    RPL_YOURHOST
-                //        "Your host is <servername>, running version <ver>"
-
-                // An example <servername>: cherryh.freenode.net[149.56.134.238/8001]
-
-                match parse_servername(pfx.as_ref(), params) {
-                    None => {
-                        error!("Could not parse server name in 002 RPL_YOURHOST message.");
-                    }
-                    Some(servername) => {
-                        self.servername = Some(servername);
-                    }
-                }
-            }
-
-            // ERR_NICKNAMEINUSE: Try another nick if we don't have a nick yet.
-            Reply { num: 433, .. } => {
-                if !self.nick_accepted {
-                    let new_nick = self.get_next_nick();
-                    // debug!("new nick: {}", new_nick);
-                    snd_ev
-                        .try_send(Event::NickChange {
-                            new_nick: new_nick.to_owned(),
-                        })
-                        .unwrap();
-                    snd_irc_msg.try_send(wire::nick(new_nick)).unwrap();
-                }
-            }
-
-            // NICK message sent from the server when our nick change request was successful
-            NICK {
-                nick: new_nick,
-                chans,
-            } => {
-                match pfx {
-                    Some(Pfx::User { nick: old_nick, .. }) | Some(Pfx::Ambiguous(old_nick)) => {
-                        if old_nick == &self.current_nick {
-                            snd_ev
-                                .try_send(Event::NickChange {
-                                    new_nick: new_nick.to_owned(),
-                                })
-                                .unwrap();
-
-                            match utils::find_idx(&self.nicks, |nick| nick == new_nick) {
-                                None => {
-                                    self.nicks.push(new_nick.to_owned());
-                                    self.current_nick_idx = self.nicks.len() - 1;
-                                }
-                                Some(nick_idx) => {
-                                    self.current_nick_idx = nick_idx;
-                                }
-                            }
-
-                            self.current_nick.clone_from(new_nick);
-
-                            if let Some(ref pwd) = self.nickserv_ident {
-                                snd_irc_msg
-                                    .try_send(wire::privmsg("NickServ", &format!("identify {pwd}")))
-                                    .unwrap();
-                            }
-                        }
-
-                        // Rename the nick in channel states, also populate the chan list
-                        for chan in &mut self.chans {
-                            if chan.nicks.remove(old_nick) {
-                                chan.nicks.insert(new_nick.to_owned());
-                                chans.push(chan.name.to_owned());
-                            }
-                        }
-                    }
-                    Some(Pfx::Server(_)) | None => {}
-                }
-            }
-
-            // RPL_ENDOFMOTD: Join channels, set away status
-            Reply { num: 376, .. } => {
-                if !self.chans.is_empty() {
-                    let chans = self.chans.iter().map(|c| c.name.as_ref());
-                    snd_irc_msg.try_send(wire::join(chans)).unwrap();
-                }
-                if self.away_status.is_some() {
-                    snd_irc_msg
-                        .try_send(wire::away(self.away_status.as_deref()))
-                        .unwrap();
-                }
-            }
-
-            // RPL_NAMREPLY: Set users in a channel
-            Reply { num: 353, params } => {
-                let chan = ChanNameRef::new(&params[2]);
-                match utils::find_idx(&self.chans, |c| &c.name == chan) {
-                    None => self.chans.push(Chan::with_nicks(
-                        chan.to_owned(),
-                        params[3]
-                            .split_whitespace()
-                            .map(|s| wire::drop_nick_prefix(s).to_owned())
-                            .collect(),
-                    )),
-                    Some(idx) => {
-                        let nick_set = &mut self.chans[idx].nicks;
-                        for nick in params[3].split_whitespace() {
-                            nick_set.insert(wire::drop_nick_prefix(nick).to_owned());
-                        }
-                    }
-                }
-            }
-
-            // SASL authentication
-            CAP {
-                client: _,
-                subcommand,
-                continuation,
-                params,
-            } => self.handle_cap(subcommand, *continuation, params, snd_irc_msg),
-
-            // https://ircv3.net/specs/extensions/sasl-3.1.html
-            AUTHENTICATE { param } => {
-                if param.as_str() == "+" {
-                    // Empty AUTHENTICATE response; server accepted the specified SASL mechanism
-                    if let Some(ref auth) = self.server_info.sasl_auth {
-                        let msg = match auth {
-                            SASLAuth::Plain { username, password } => {
-                                let msg = format!("{username}\x00{username}\x00{password}");
-                                use base64::engine::Engine;
-                                base64::engine::general_purpose::STANDARD.encode(msg)
-                            }
-                            // Reply with an empty response (Empty responses are sent as "AUTHENTICATE +")
-                            SASLAuth::External { .. } => "+".to_string(),
-                        };
-                        snd_irc_msg.try_send(wire::authenticate(&msg)).unwrap();
-                    }
-                }
-            }
-
-            Reply { num: 903, .. } | Reply { num: 904, .. } => {
-                // 903: RPL_SASLSUCCESS, 904: ERR_SASLFAIL
-                snd_irc_msg.try_send(wire::cap_end()).unwrap();
-            }
-
-            // Ignore the rest
-            _ => {}
-        }
     }
 
     fn get_chan_nicks(&self, chan: &ChanNameRef) -> Vec<String> {
@@ -807,215 +461,6 @@ async fn retry_channel_join(
     }
 }
 
-const SERVERNAME_PREFIX: &str = "Your host is ";
-const SERVERNAME_PREFIX_LEN: usize = SERVERNAME_PREFIX.len();
-
-/// Parse server name from RPL_YOURHOST reply or fallback to using the server name inside
-/// Pfx::Server. See https://www.irc.com/dev/docs/refs/numerics/002.html for more info.
-fn parse_servername(pfx: Option<&Pfx>, params: &[String]) -> Option<String> {
-    parse_yourhost_msg(params).or_else(|| parse_server_pfx(pfx))
-}
-
-/// Try to parse servername in a 002 RPL_YOURHOST reply params.
-fn parse_yourhost_msg(params: &[String]) -> Option<String> {
-    let msg = params.get(1).or_else(|| params.get(0))?;
-    if msg.len() >= SERVERNAME_PREFIX_LEN && &msg[..SERVERNAME_PREFIX_LEN] == SERVERNAME_PREFIX {
-        let slice1 = &msg[SERVERNAME_PREFIX_LEN..];
-        let servername_ends = slice1.find('[').or_else(|| slice1.find(','))?;
-        Some(slice1[..servername_ends].to_owned())
-    } else {
-        None
-    }
-}
-
-/// Get the server name from a prefix.
-fn parse_server_pfx(pfx: Option<&Pfx>) -> Option<String> {
-    match pfx {
-        Some(Pfx::Server(server_name)) | Some(Pfx::Ambiguous(server_name)) => {
-            Some(server_name.to_owned())
-        }
-        Some(Pfx::User { .. }) | None => None,
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn server_info() -> ServerInfo {
-        ServerInfo {
-            addr: "irc.example".to_owned(),
-            port: 6667,
-            tls: false,
-            pass: None,
-            user: None,
-            realname: "Tiny User".to_owned(),
-            nicks: vec!["tiny".to_owned()],
-            auto_join: Vec::new(),
-            nickserv_ident: None,
-            sasl_auth: None,
-        }
-    }
-
-    fn cap(subcommand: &str, continuation: bool, params: &[&str]) -> Msg {
-        Msg {
-            tags: Vec::new(),
-            pfx: Some(Pfx::Server("irc.example".to_owned())),
-            cmd: wire::Cmd::CAP {
-                client: "*".to_owned(),
-                subcommand: subcommand.to_owned(),
-                continuation,
-                params: params.iter().map(|param| (*param).to_owned()).collect(),
-            },
-        }
-    }
-
-    fn update_and_drain(state: &State, mut msg: Msg) -> Vec<String> {
-        let (mut snd_ev, _rcv_ev) = tokio::sync::mpsc::channel(10);
-        let (mut snd_wire, mut rcv_wire) = tokio::sync::mpsc::channel(10);
-        state.update(&mut msg, &mut snd_ev, &mut snd_wire);
-        let mut messages = Vec::new();
-        while let Ok(message) = rcv_wire.try_recv() {
-            messages.push(message);
-        }
-        messages
-    }
-
-    #[test]
-    fn auto_join_emits_channel_parameter_after_end_of_motd() {
-        let mut info = server_info();
-        info.auto_join = vec![ChanName::new("#01M0V5JMEVT2VBP36T2JNZYZ4W".to_owned())];
-        let state = State::new(info);
-        let end_of_motd = Msg {
-            tags: Vec::new(),
-            pfx: Some(Pfx::Server("irc.example".to_owned())),
-            cmd: wire::Cmd::Reply {
-                num: 376,
-                params: vec!["tiny".to_owned(), "End of MOTD".to_owned()],
-            },
-        };
-
-        assert_eq!(
-            update_and_drain(&state, end_of_motd),
-            vec!["JOIN #01M0V5JMEVT2VBP36T2JNZYZ4W\r\n".to_owned()]
-        );
-    }
-
-    #[test]
-    fn cap_ls_req_ack_negotiates_multiline_and_ends() {
-        let state = State::new(server_info());
-        assert!(update_and_drain(&state, cap("LS", true, &["batch"])).is_empty());
-        assert_eq!(
-            update_and_drain(
-                &state,
-                cap(
-                    "LS",
-                    false,
-                    &["draft/multiline=max-bytes=16384,max-lines=64"],
-                ),
-            ),
-            vec![
-                "NICK tiny\r\n".to_owned(),
-                "USER tiny 8 * :Tiny User\r\n".to_owned(),
-                "CAP REQ :batch draft/multiline\r\n".to_owned(),
-            ]
-        );
-        assert_eq!(state.multiline_limits(), None);
-
-        assert_eq!(
-            update_and_drain(&state, cap("ACK", false, &["batch", "draft/multiline"])),
-            vec!["CAP END\r\n".to_owned()]
-        );
-        assert_eq!(state.multiline_limits(), Some((16384, 64)));
-    }
-
-    #[test]
-    fn unsupported_and_nak_leave_multiline_disabled() {
-        let unsupported = State::new(server_info());
-        assert_eq!(
-            update_and_drain(&unsupported, cap("LS", false, &[])),
-            vec![
-                "NICK tiny\r\n".to_owned(),
-                "USER tiny 8 * :Tiny User\r\n".to_owned(),
-                "CAP END\r\n".to_owned(),
-            ]
-        );
-        assert_eq!(unsupported.multiline_limits(), None);
-
-        let nak = State::new(server_info());
-        update_and_drain(
-            &nak,
-            cap(
-                "LS",
-                false,
-                &["batch", "draft/multiline=max-bytes=16384,max-lines=64"],
-            ),
-        );
-        assert_eq!(
-            update_and_drain(&nak, cap("NAK", false, &["batch", "draft/multiline"])),
-            vec!["CAP END\r\n".to_owned()]
-        );
-        assert_eq!(nak.multiline_limits(), None);
-    }
-
-    #[test]
-    fn batch_references_are_valid_and_unique() {
-        let state = State::new(server_info());
-        let first = state.next_batch_reference();
-        state.reset();
-        let second = state.next_batch_reference();
-
-        assert_eq!(first, "tiny1");
-        assert_eq!(second, "tiny2");
-        assert_ne!(first, second);
-        assert!(first.bytes().all(|byte| byte.is_ascii_alphanumeric()));
-        assert!(second.bytes().all(|byte| byte.is_ascii_alphanumeric()));
-    }
-
-    #[test]
-    fn test_parse_servername_1() {
-        // IRC standard
-        let prefix = Some(Pfx::Server("card.freenode.net".to_string()));
-        let params = vec![
-            "nickname".to_string(),
-            "Your host is card.freenode.net[38.229.70.22/6697], running version ircd-seven-1.1.9"
-                .to_string(),
-        ];
-        assert_eq!(
-            parse_servername(prefix.as_ref(), &params),
-            Some("card.freenode.net".to_owned())
-        );
-
-        let prefix = Some(Pfx::Server("coulomb.oftc.net".to_string()));
-        let params = vec![
-            "nickname".to_string(),
-            "Your host is coulomb.oftc.net[109.74.200.93/6697], running version hybrid-7.2.2+oftc1.7.3".to_string(),
-        ];
-        assert_eq!(
-            parse_servername(prefix.as_ref(), &params),
-            Some("coulomb.oftc.net".to_owned())
-        );
-
-        let prefix = Some(Pfx::Server("irc.eagle.y.se".to_string()));
-        let params = vec![
-            "nickname".to_string(),
-            "Your host is irc.eagle.y.se, running version UnrealIRCd-4.0.18".to_string(),
-        ];
-        assert_eq!(
-            parse_servername(prefix.as_ref(), &params),
-            Some("irc.eagle.y.se".to_owned())
-        );
-    }
-
-    #[test]
-    fn test_parse_servername_2() {
-        // Gitter variation
-        // Msg { pfx: Some(Server("irc.gitter.im")), cmd: Reply { num: 2, params: ["nickname", " 1.10.0"] } }
-        let prefix = Some(Pfx::Server("irc.gitter.im".to_string()));
-        let params = vec!["nickname".to_string(), " 1.10.0".to_string()];
-        assert_eq!(
-            parse_servername(prefix.as_ref(), &params),
-            Some("irc.gitter.im".to_owned())
-        );
-    }
-}
+#[path = "state_tests.rs"]
+mod tests;

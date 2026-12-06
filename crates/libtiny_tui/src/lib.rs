@@ -280,6 +280,7 @@ impl TUI {
         alias: Option<String>,
     ));
     delegate!(focus_chan_tab(serv_name: &str, chan: &ChanNameRef,));
+    delegate!(focus_server_tab(serv_name: &str,));
     delegate!(close_chan_tab(serv_name: &str, chan: &ChanNameRef,));
     delegate!(close_user_tab(serv_name: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));
@@ -306,6 +307,7 @@ impl TUI {
         is_action: bool,
         channel_label: Option<&str>,
         msgid: Option<&str>,
+        sender_label: Option<&str>,
     ));
     delegate!(add_multiline_privmsg(
         sender: &str,
@@ -322,6 +324,7 @@ impl TUI {
         highlight: bool,
         channel_label: Option<&str>,
         msgid: Option<&str>,
+        sender_label: Option<&str>,
     ));
     delegate!(add_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));
     delegate!(remove_nick(nick: &str, ts: Option<OffsetDateTime>, target: &MsgTarget,));
@@ -427,5 +430,11 @@ impl TUI {
         self.inner
             .upgrade()
             .is_some_and(|tui| tui.borrow().has_channel_message(serv, chan, id))
+    }
+
+    pub fn append_message_line(&self, target: &MsgTarget, id: &str, text: &str) -> bool {
+        self.inner
+            .upgrade()
+            .is_some_and(|tui| tui.borrow_mut().append_message_line(target, id, text))
     }
 }

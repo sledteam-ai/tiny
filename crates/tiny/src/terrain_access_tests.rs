@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use term_input::{Arrow, Key};
 use termbox_simple::TB_BOLD;
 
-use crate::history_tests::{Fixture, ME, SERV, WIDTH, run, wait_for};
+use crate::history_tests::{CAPABILITIES, Fixture, ME, SERV, WIDTH, run, wait_for};
 use crate::sledteam_session::SledteamSession;
 
 use super::INVENTORY_COMMAND;
@@ -68,7 +68,10 @@ async fn browse(fixture: &mut Fixture, data: Value, visible_name: &str) {
         "data": data
     });
     fixture
-        .send(&[format!(":SledServ!sled@localhost PRIVMSG {ME} :{response}")])
+        .send(&[format!(
+            ":SledServ!sled@localhost PRIVMSG {ME} :{response}",
+            ME = fixture.nick()
+        )])
         .await;
     wait_for(|| fixture.screen().contains(visible_name)).await;
 }
@@ -211,9 +214,9 @@ fn browser_preserves_first_run_and_restored_camp_when_opening_an_unoccupied_expe
                 snapshot["initial_camp_hint"] = json!(channel(EXPEDITION));
             }
             let session = SledteamSession::parse(&snapshot.to_string()).unwrap();
-            let mut fixture = Fixture::connect_with_autojoin(session).await;
+            let mut fixture = Fixture::connect_with_autojoin(session, "").await;
             fixture
-                .send(&[format!(":test 376 {ME} :End of MOTD")])
+                .send(&[format!(":test 376 {ME} :End of MOTD", ME = fixture.nick())])
                 .await;
             assert_eq!(
                 fixture.until(|_| true).await,
@@ -264,19 +267,30 @@ fn browser_preserves_first_run_and_restored_camp_when_opening_an_unoccupied_expe
 #[test]
 fn rejection_escape_and_disconnect_cannot_activate_a_conversation() {
     run(async {
-        let mut fixture = Fixture::connect("").await;
+        let mut fixture = Fixture::connect(CAPABILITIES).await;
         fixture.join(&channel(OCCUPIED)).await;
         wait_for(|| current(&fixture, OCCUPIED)).await;
         open_browser(&mut fixture).await;
         keys(&fixture, &[UP, ENTER]).await;
         expect_join(&mut fixture, EXPEDITION).await;
         fixture
-            .send(&[format!(":test 403 {ME} #{} :No such channel", EXPEDITION)])
+            .send(&[format!(
+                ":test 471 {ME} #{} :Terrain channel already has a musher connection",
+                EXPEDITION,
+                ME = fixture.nick()
+            )])
             .await;
-        wait_for(|| fixture.screen().contains("No such channel")).await;
+        wait_for(|| fixture.screen().contains("already has a musher connection")).await;
         assert!(fixture.screen().contains("Esc close"));
         assert!(current(&fixture, OCCUPIED));
         assert_occupancy(&fixture);
+        fixture.expect_no_history().await;
+        assert!(
+            !fixture
+                .ui
+                .joins
+                .is_joined(SERV, ChanNameRef::new(&channel(EXPEDITION)))
+        );
 
         fixture.scroll(ENTER).await;
         expect_join(&mut fixture, EXPEDITION).await;
@@ -298,7 +312,8 @@ fn rejection_escape_and_disconnect_cannot_activate_a_conversation() {
         expect_join(&mut fixture, ORDINARY).await;
         crate::conn::handle_conn_ev(&fixture.ui, &fixture.client, Event::Disconnected);
         wait_for(|| fixture.screen().contains("Vocal is disconnected.")).await;
-        let mut line = format!(":{ME}!u@h JOIN #{}\r\n", ORDINARY).into_bytes();
+        let mut line =
+            format!(":{ME}!u@h JOIN #{}\r\n", ORDINARY, ME = fixture.nick()).into_bytes();
         let late = libtiny_wire::parse_irc_msg(&mut line).unwrap().unwrap();
         crate::conn::handle_conn_ev(&fixture.ui, &fixture.client, Event::Msg(late));
         assert!(current(&fixture, OCCUPIED));

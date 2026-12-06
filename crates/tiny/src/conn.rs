@@ -16,6 +16,10 @@ pub(crate) trait Client {
 
     fn is_nick_accepted(&self) -> bool;
 
+    fn receives_multiline(&self) -> bool {
+        true
+    }
+
     fn join(&self, _chan: &ChanNameRef) {}
 
     fn request_history(&self, _chan: &ChanNameRef, _request: u64, _before: Option<&str>) -> bool {
@@ -56,6 +60,10 @@ impl Client for libtiny_client::Client {
         self.is_nick_accepted()
     }
 
+    fn receives_multiline(&self) -> bool {
+        self.receives_multiline()
+    }
+
     fn join(&self, chan: &ChanNameRef) {
         let mut client = (*self).clone();
         libtiny_client::Client::join(&mut client, std::iter::once(chan));
@@ -71,6 +79,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
     use libtiny_client::Event::*;
     match ev {
         ResolvingHost => {
+            ui.clear_sledserv_requests(client.get_serv_name());
             ui.add_client_msg(
                 "Resolving host...",
                 &MsgTarget::AllServTabs {
@@ -147,6 +156,16 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
                 },
             );
         }
+        RegistrationFailed(reason) => {
+            let serv = client.get_serv_name();
+            ui.clear_sledserv_requests(serv);
+            ui.clear_nicks(serv);
+            ui.add_err_msg(
+                &format!("Registration failed: {reason} Use /connect to retry."),
+                clock::now(),
+                &MsgTarget::AllServTabs { serv },
+            );
+        }
         NickChange { new_nick } => {
             ui.set_nick(client.get_serv_name(), &new_nick);
         }
@@ -209,6 +228,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 is_multiline,
                 tag("msgid"),
                 tag("time"),
+                tag("sledteam/role"),
             );
         }
 
@@ -366,7 +386,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 }
             }
             "LS" => {
-                if !params.iter().any(|cap| cap.as_str() == "sasl") {
+                if !ui.is_managed_server(serv) && !params.iter().any(|cap| cap.as_str() == "sasl") {
                     let msg_target = MsgTarget::Server { serv };
                     ui.add_err_msg(
                         "Server does not support SASL authentication",
@@ -387,6 +407,26 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
 
         Reply { num: n, params } => {
             let n_params = params.len();
+            if n == 471 && n_params >= 3 && ui.is_managed_server(serv) {
+                let channel = ChanNameRef::new(&params[1]);
+                let target = if ui
+                    .current_tab()
+                    .is_some_and(|source| source.serv_name() == serv)
+                {
+                    MsgTarget::CurrentTab
+                } else {
+                    MsgTarget::Server { serv }
+                };
+                ui.add_client_err_msg(
+                    &format!(
+                        "Could not join {}: {}",
+                        ui.display_channel(serv, channel),
+                        params[2]
+                    ),
+                    &target,
+                );
+                return;
+            }
             if (
                 n <= 003 // RPL_WELCOME, RPL_YOURHOST, RPL_CREATED
                     || n == 251 // RPL_LUSERCLIENT

@@ -264,7 +264,10 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
     use libtiny_wire::{Cmd, Pfx};
     let serv = client.get_serv_name();
     match event {
-        Event::ResolvingHost | Event::Disconnected | Event::ConnectionClosed => {
+        Event::ResolvingHost
+        | Event::Disconnected
+        | Event::ConnectionClosed
+        | Event::RegistrationFailed(_) => {
             ui.joins.end_connection(serv);
             ui.cancel_history(serv);
         }

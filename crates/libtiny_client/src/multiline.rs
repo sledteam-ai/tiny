@@ -137,7 +137,7 @@ impl Batch {
         fragment.tags.retain(|tag| {
             !matches!(
                 tag.key.as_str(),
-                "batch" | "draft/multiline-concat" | "msgid"
+                "batch" | "draft/multiline-concat" | "msgid" | "sledteam/role"
             )
         });
         match &mut self.message {

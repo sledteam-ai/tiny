@@ -167,7 +167,7 @@ impl TUI {
 
     pub(crate) fn cancel_channel_history(&mut self, serv: &str, chan: &ChanNameRef) {
         if let Some(index) = self.find_chan_tab_idx(serv, chan) {
-            self.tabs[index].history.pending = None;
+            self.tabs[index].history.end_membership();
         }
     }
 
@@ -175,7 +175,7 @@ impl TUI {
         for tab in &mut self.tabs {
             if matches!(&tab.src, libtiny_common::MsgSource::Chan { serv: server, .. } if server == serv)
             {
-                tab.history.pending = None;
+                tab.history.end_membership();
             }
         }
     }
@@ -187,6 +187,13 @@ impl TUI {
 }
 
 impl TabHistory {
+    fn end_membership(&mut self) {
+        // The next successful JOIN can fetch anything missed while away.
+        self.pending = None;
+        self.attempted = false;
+        self.blocked_at = None;
+    }
+
     fn can_fetch(&self, boundary: Option<&HistoryCursor>) -> bool {
         !boundary.is_some_and(|cursor| {
             cursor.exhausted || (self.blocked_at.is_some() && self.blocked_at == cursor.oldest_id)

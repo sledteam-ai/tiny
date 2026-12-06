@@ -47,7 +47,7 @@ pub(crate) fn display(ui: &UI, serv: &str, page: HistoryPage) {
     let Some(entries) = page
         .messages
         .into_iter()
-        .map(decode)
+        .map(|message| decode(ui, serv, message))
         .collect::<Option<Vec<_>>>()
     else {
         ui.history_failed(serv, &page.channel, page.request);
@@ -65,7 +65,7 @@ pub(crate) fn display(ui: &UI, serv: &str, page: HistoryPage) {
     ui.insert_history(serv, &page.channel, page.request, cursor, entries);
 }
 
-fn decode(message: Msg) -> Option<HistoryEntry> {
+fn decode(ui: &UI, serv: &str, message: Msg) -> Option<HistoryEntry> {
     let id = message
         .tag_value("msgid")
         .filter(|id| is_canonical_ulid(id))?
@@ -77,6 +77,10 @@ fn decode(message: Msg) -> Option<HistoryEntry> {
     else {
         return None;
     };
+    let recorded_name = recorded_name.map(|name| {
+        ui.historical_musher_label(serv, &nick)
+            .map_or(name, str::to_owned)
+    });
     Some(HistoryEntry {
         id,
         sender: nick,

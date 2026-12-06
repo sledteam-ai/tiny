@@ -13,6 +13,9 @@ mod history;
 mod history_tests;
 mod irc_chat;
 mod joins;
+mod managed_connection;
+#[cfg(test)]
+mod managed_connection_tests;
 mod sledserv;
 mod sledteam_session;
 mod ui;
@@ -289,7 +292,7 @@ fn run(
             };
 
             let (client, rcv_conn_ev) = match session {
-                Some(session) => Client::new_fixed_nick(server_info, session.musher_nick()),
+                Some(_) => managed_connection::connect(server_info),
                 None => Client::new(server_info),
             };
 
