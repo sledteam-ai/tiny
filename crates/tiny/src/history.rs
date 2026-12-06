@@ -77,10 +77,13 @@ fn decode(ui: &UI, serv: &str, message: Msg) -> Option<HistoryEntry> {
     else {
         return None;
     };
-    let recorded_name = recorded_name.map(|name| {
-        ui.historical_musher_label(serv, &nick)
-            .map_or(name, str::to_owned)
-    });
+    let (recorded_name, body) = match (recorded_name, ui.historical_musher_label(serv, &nick)) {
+        (Some(_), Some(label)) => (
+            Some(label.to_owned()),
+            crate::irc_chat::display_address(ui, serv, &body).into_owned(),
+        ),
+        (recorded_name, _) => (recorded_name, body),
+    };
     Some(HistoryEntry {
         id,
         sender: nick,

@@ -218,7 +218,7 @@ pub(crate) fn outgoing_user_target<'a>(serv: &'a str, nick: &'a str) -> MsgTarge
     }
 }
 
-fn display_address<'a>(ui: &UI, serv: &str, text: &'a str) -> Cow<'a, str> {
+pub(crate) fn display_address<'a>(ui: &UI, serv: &str, text: &'a str) -> Cow<'a, str> {
     let first_line = text.split('\n').next().unwrap_or_default();
     let indentation = first_line.len() - first_line.trim_start().len();
     let trimmed = &text[indentation..];

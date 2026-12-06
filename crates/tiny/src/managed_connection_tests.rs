@@ -421,7 +421,7 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
             format!(":{ME}!u@h PRIVMSG {A} :untagged"),
             format!("@sledteam/role=01J000000000000000000000AZ :Visitor!u@h PRIVMSG {A} :unknown role"),
             format!(":test BATCH +p chathistory {A}"),
-            format!("@batch=p;msgid={historical};time=2024-05-10T12:00:00Z;sledteam/role-name=old :{ME}!u@h PRIVMSG {A} :historical line"),
+            format!("@batch=p;msgid={historical};time=2024-05-10T12:00:00Z;sledteam/role-name=old :{ME}!u@h PRIVMSG {A} :role-{bot}: historical line"),
             format!("@batch=p;msgid={shared};time=2024-05-10T12:01:00Z;sledteam/role-name=old :{ME}!u@h PRIVMSG {A} :first live"),
             "BATCH -p".into(),
         ]).await;
@@ -432,7 +432,7 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
             "operator:",
             "first line",
             "second line",
-            "operator: historical line",
+            "operator: current name: historical line",
             "operator: current name: own echo",
             "current name: bot reply",
             "Visitor: unknown role",
