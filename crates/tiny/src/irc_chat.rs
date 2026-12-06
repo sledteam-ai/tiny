@@ -41,6 +41,19 @@ pub(crate) fn show(
     }
     let own = !matches!(prefix, Pfx::Server(_)) && sender.eq_ignore_ascii_case(&nick);
     let managed = ui.is_managed_server(serv);
+    if managed
+        && is_notice
+        && ctcp.is_none()
+        && !is_multiline
+        && let wire::MsgTarget::Chan(chan) = &target
+    {
+        if ui.joins.is_joined(serv, chan) {
+            let target = MsgTarget::Chan { serv, chan };
+            ui.add_client_notify_msg(msg, &target);
+            ui.set_tab_style(TabStyle::NewMsg, &target);
+        }
+        return;
+    }
     if let wire::MsgTarget::User(target) = &target {
         let sledserv = sender.eq_ignore_ascii_case(crate::sledserv::NICK);
         if managed && sledserv && !target.eq_ignore_ascii_case(&nick) {

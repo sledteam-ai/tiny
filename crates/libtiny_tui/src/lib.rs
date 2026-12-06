@@ -284,6 +284,7 @@ impl TUI {
     delegate!(close_chan_tab(serv_name: &str, chan: &ChanNameRef,));
     delegate!(close_user_tab(serv_name: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));
+    delegate!(add_client_notify_msg(msg: &str, target: &MsgTarget,));
     delegate!(add_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
     delegate!(add_err_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
     delegate!(add_client_err_msg(msg: &str, target: &MsgTarget,));

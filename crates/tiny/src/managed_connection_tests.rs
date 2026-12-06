@@ -447,6 +447,80 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
 }
 
 #[test]
+fn managed_notices_stay_in_the_joined_channel_and_outside_history() {
+    run(async {
+        let mut fixture = Fixture::connect(CAPABILITIES).await;
+        for channel in [A, B] {
+            fixture.join(channel).await;
+            fixture.expect_history(channel).await;
+        }
+        let unavailable = "#01J00000000000000000000003";
+        let bot = "role-01J000000000000000000000A1";
+        let notice_id = "01J00000000000000000000045";
+        let warning = "Warning: Conversation history unavailable.";
+        fixture
+            .send(&[
+                format!("@msgid={notice_id} :{bot}!u@h NOTICE {A} :{warning}"),
+                format!(":{bot}!u@h NOTICE {unavailable} :Warning: unavailable"),
+                format!(":{bot}!u@h PRIVMSG {A} :ordinary reply"),
+            ])
+            .await;
+        fixture.ui.focus_chan_tab(SERV, ChanNameRef::new(A));
+        fixture.ui.draw();
+        wait_for(|| fixture.screen().contains("ordinary reply")).await;
+        let screen = fixture.screen();
+        assert!(screen.contains(warning));
+        assert!(screen.contains("current name: ordinary reply"));
+        assert!(!screen.contains("current name: Warning"));
+        assert!(
+            !fixture
+                .ui
+                .has_channel_message(SERV, ChanNameRef::new(A), notice_id)
+        );
+        assert!(!fixture.ui.user_tab_exists(SERV, bot));
+        assert!(
+            !fixture
+                .ui
+                .joins
+                .is_joined(SERV, ChanNameRef::new(unavailable))
+        );
+        assert!(!screen.lines().last().unwrap().contains(unavailable));
+
+        fixture.ui.focus_chan_tab(SERV, ChanNameRef::new(B));
+        fixture.ui.draw();
+        wait_for(|| {
+            matches!(fixture.ui.current_tab(), Some(MsgSource::Chan { chan, .. }) if *chan == *ChanNameRef::new(B))
+        }).await;
+        assert!(!fixture.screen().contains(warning));
+        fixture.expect_no_history().await;
+    });
+}
+
+#[test]
+fn ordinary_channel_notices_keep_their_irc_speaker_label() {
+    run(async {
+        let fixture = Fixture::connect("").await;
+        let ui = crate::ui::UI::new(fixture.tui.clone(), None, SledteamSession::default());
+        crate::irc_chat::show(
+            &ui,
+            &fixture.client,
+            Some(libtiny_wire::Pfx::Ambiguous("bot".into())),
+            libtiny_wire::MsgTarget::Chan(ChanNameRef::new(A).to_owned()),
+            "ordinary IRC notice",
+            true,
+            None,
+            false,
+            None,
+            None,
+            None,
+        );
+        ui.focus_chan_tab(SERV, ChanNameRef::new(A));
+        ui.draw();
+        wait_for(|| fixture.screen().contains("bot: ordinary IRC notice")).await;
+    });
+}
+
+#[test]
 fn tagged_fallback_keeps_all_fragments_under_one_musher_label() {
     run(async {
         let mut fixture = Fixture::connect("").await;

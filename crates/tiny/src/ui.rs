@@ -262,6 +262,7 @@ impl UI {
     }
     delegate_ui!(add_err_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
     delegate_ui!(add_client_err_msg(msg: &str, target: &MsgTarget,));
+    delegate_ui!(add_client_notify_msg(msg: &str, target: &MsgTarget,));
     delegate_ui!(show_command_feedback(lines: &[String], target: &MsgTarget,));
     delegate_ui!(clear_nicks(serv: &str,));
     delegate_ui!(set_tab_style(style: TabStyle, target: &MsgTarget,));
