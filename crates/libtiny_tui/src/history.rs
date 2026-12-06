@@ -91,7 +91,7 @@ impl TUI {
         let managed = self
             .participant_labels
             .as_ref()
-            .is_some_and(|(server, _)| server == serv);
+            .is_some_and(|participants| participants.server == serv);
         let tab = &mut self.tabs[index];
         if !tab.history.is_pending(request) {
             return;

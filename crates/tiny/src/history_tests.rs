@@ -50,6 +50,8 @@ impl Fixture {
         let session = SledteamSession::parse(
             &serde_json::json!({
                 "schema_version": 2, "musher_nick": ME,
+                "mushbot_nick": PEER,
+                "colours": {"musher": "green", "mushbot": "magenta"},
                 "participants": {ME: "operator", PEER: "current name"},
                 "terrain": [
                     {"channel": A, "kind": "trail", "label": "Alpha"},

@@ -1,11 +1,17 @@
 //! Present participant labels while retaining transport nicks in tabs and completion.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use libtiny_common::{MsgSource, MsgTarget};
 use time::OffsetDateTime;
 
 use super::{Notifier, TUI, Tab, Timestamp};
+
+pub(super) struct ManagedParticipants {
+    pub(super) server: String,
+    labels: HashMap<String, String>,
+    musher_colour: u8,
+}
 
 impl TUI {
     pub(crate) fn focus_server_tab(&mut self, serv: &str) {
@@ -22,20 +28,33 @@ impl TUI {
         appended
     }
 
-    pub(crate) fn set_participant_labels(&mut self, serv: &str, labels: &BTreeMap<String, String>) {
-        self.participant_labels = Some((
-            serv.to_owned(),
-            labels
+    pub(crate) fn set_participant_labels(
+        &mut self,
+        serv: &str,
+        labels: &BTreeMap<String, String>,
+        musher_colour: u8,
+    ) {
+        self.participant_labels = Some(ManagedParticipants {
+            server: serv.to_owned(),
+            labels: labels
                 .iter()
                 .map(|(nick, label)| (nick.to_ascii_lowercase(), label.clone()))
                 .collect(),
-        ));
+            musher_colour,
+        });
+    }
+
+    pub(super) fn musher_colour(&self, serv: &str) -> Option<u8> {
+        self.participant_labels
+            .as_ref()
+            .filter(|participants| participants.server == serv)
+            .map(|participants| participants.musher_colour)
     }
 
     fn participant_label(&self, serv: &str, nick: &str) -> Option<&str> {
-        let (managed, labels) = self.participant_labels.as_ref()?;
-        (managed == serv)
-            .then(|| labels.get(&nick.to_ascii_lowercase()))
+        let participants = self.participant_labels.as_ref()?;
+        (participants.server == serv)
+            .then(|| participants.labels.get(&nick.to_ascii_lowercase()))
             .flatten()
             .map(String::as_str)
     }
@@ -49,7 +68,7 @@ impl TUI {
             || (self
                 .participant_labels
                 .as_ref()
-                .is_some_and(|(managed, _)| managed == serv)
+                .is_some_and(|participants| participants.server == serv)
                 && nick.eq_ignore_ascii_case(other))
     }
 
@@ -74,7 +93,8 @@ impl TUI {
                     if let Some(nick) = self.tabs[tab_idx].widget.get_nick() {
                         let nick = nick.to_owned();
                         let label = self.display_participant(serv, &nick).to_owned();
-                        self.tabs[tab_idx + 1].widget.set_nick(nick, &label);
+                        let colour = self.musher_colour(serv);
+                        self.tabs[tab_idx + 1].widget.set_nick(nick, &label, colour);
                     }
                     self.tabs[tab_idx + 1].widget.join(nick, nick, None, false);
                     Some(tab_idx + 1)
@@ -146,7 +166,9 @@ impl TUI {
             && self
                 .participant_labels
                 .as_ref()
-                .is_some_and(|(serv, _)| target.serv_name() == Some(serv.as_str()));
+                .is_some_and(|participants| {
+                    target.serv_name() == Some(participants.server.as_str())
+                });
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
             tab.widget.add_privmsg(
                 sender,
@@ -211,7 +233,9 @@ impl TUI {
             && self
                 .participant_labels
                 .as_ref()
-                .is_some_and(|(serv, _)| target.serv_name() == Some(serv.as_str()));
+                .is_some_and(|participants| {
+                    target.serv_name() == Some(participants.server.as_str())
+                });
         self.apply_to_target(target, true, &mut |tab: &mut Tab, _| {
             tab.widget.add_multiline_privmsg(
                 sender,
@@ -307,8 +331,9 @@ impl TUI {
     pub(crate) fn set_nick(&mut self, serv: &str, new_nick: &str) {
         let target = MsgTarget::AllServTabs { serv };
         let label = self.display_participant(serv, new_nick).to_owned();
+        let colour = self.musher_colour(serv);
         self.apply_to_target(&target, false, &mut |tab: &mut Tab, _| {
-            tab.widget.set_nick(new_nick.to_owned(), &label)
+            tab.widget.set_nick(new_nick.to_owned(), &label, colour)
         });
     }
 }

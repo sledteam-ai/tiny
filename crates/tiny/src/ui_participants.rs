@@ -15,7 +15,8 @@ impl UI {
         {
             labels.insert(nick.to_owned(), label);
         }
-        self.ui.set_participant_labels(serv, &labels);
+        self.ui
+            .set_participant_labels(serv, &labels, self.sledteam_session.musher_colour());
     }
 
     pub(crate) fn set_nick(&self, serv: &str, nick: &str) {
@@ -68,7 +69,9 @@ impl UI {
         let key = role_key.as_deref().unwrap_or(sender);
         let musher = self.sledteam_session.musher_nick();
         if (role.is_none() && own) || key.eq_ignore_ascii_case(musher) {
-            Some(14) // ANSI bright cyan
+            Some(self.sledteam_session.musher_colour())
+        } else if let Some(colour) = self.sledteam_session.mushbot_colour(key) {
+            Some(colour)
         } else if self
             .sledteam_session
             .participants()

@@ -7,7 +7,6 @@
 #![allow(clippy::needless_collect)]
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::{self, SplitWhitespace};
 use time::OffsetDateTime;
@@ -117,7 +116,7 @@ pub struct TUI {
     pub(crate) terrain_browser: Option<crate::terrain_browser::Browser>,
 
     command_completions: &'static [CommandInfo],
-    participant_labels: Option<(String, HashMap<String, String>)>,
+    participant_labels: Option<participant_presentation::ManagedParticipants>,
 }
 
 pub(crate) enum CmdResult {
@@ -519,7 +518,8 @@ impl TUI {
                     if let Some(nick) = self.tabs[serv_tab_idx].widget.get_nick() {
                         let nick = nick.to_owned();
                         let label = self.display_participant(serv, &nick).to_owned();
-                        self.tabs[tab_idx].widget.set_nick(nick, &label);
+                        let colour = self.musher_colour(serv);
+                        self.tabs[tab_idx].widget.set_nick(nick, &label, colour);
                     }
                     Some(tab_idx)
                 }

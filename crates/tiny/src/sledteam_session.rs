@@ -17,9 +17,38 @@ const SCHEMA_VERSION: u32 = 2;
 pub(crate) struct SledteamSession {
     terrain: Vec<TerrainChannel>,
     musher_nick: String,
+    mushbot_nick: Option<String>,
+    colours: ParticipantColours,
     participants: Rc<BTreeMap<String, String>>,
     initial_camp_hint: Rc<RefCell<Option<ChanName>>>,
     labels: Rc<RefCell<HashMap<ChanName, String>>>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BrightColour {
+    Red = 9,
+    Green = 10,
+    Yellow = 11,
+    Blue = 12,
+    Magenta = 13,
+    Cyan = 14,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ParticipantColours {
+    musher: BrightColour,
+    mushbot: BrightColour,
+}
+
+impl Default for ParticipantColours {
+    fn default() -> Self {
+        Self {
+            musher: BrightColour::Blue,
+            mushbot: BrightColour::Yellow,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -97,8 +126,15 @@ impl SledteamSession {
         if !snapshot.participants.contains_key(&snapshot.musher_nick) {
             return Err("musher_nick must name a launch participant".to_owned());
         }
+        if let Some(nick) = &snapshot.mushbot_nick
+            && (nick == &snapshot.musher_nick || !snapshot.participants.contains_key(nick))
+        {
+            return Err("mushbot_nick must name a separate launch participant".to_owned());
+        }
         let mut session = Self {
             musher_nick: snapshot.musher_nick,
+            mushbot_nick: snapshot.mushbot_nick,
+            colours: snapshot.colours,
             participants: Rc::new(snapshot.participants),
             ..Self::default()
         };
@@ -148,6 +184,17 @@ impl SledteamSession {
 
     pub(crate) fn musher_nick(&self) -> &str {
         &self.musher_nick
+    }
+
+    pub(crate) fn musher_colour(&self) -> u8 {
+        self.colours.musher as u8
+    }
+
+    pub(crate) fn mushbot_colour(&self, nick: &str) -> Option<u8> {
+        self.mushbot_nick
+            .as_deref()
+            .filter(|mushbot| mushbot.eq_ignore_ascii_case(nick))
+            .map(|_| self.colours.mushbot as u8)
     }
 
     pub(crate) fn participants(&self) -> &BTreeMap<String, String> {
@@ -248,6 +295,9 @@ struct SnapshotWire {
     initial_camp_hint: Option<String>,
     schema_version: u32,
     musher_nick: String,
+    mushbot_nick: Option<String>,
+    #[serde(default)]
+    colours: ParticipantColours,
     #[serde(deserialize_with = "unique_participants")]
     participants: BTreeMap<String, String>,
     terrain: Vec<TerrainWire>,
@@ -298,6 +348,37 @@ fn unique_participants<'de, D: Deserializer<'de>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_accepts_only_named_bright_colours_and_defaults_missing_fields() {
+        let musher = "role-01J000000000000000000000A0";
+        let mushbot = "role-01J000000000000000000000A1";
+        let mut snapshot = serde_json::json!({
+            "schema_version": 2,
+            "musher_nick": musher,
+            "mushbot_nick": mushbot,
+            "participants": {musher: "operator", mushbot: "assistant"},
+            "terrain": [],
+        });
+        let defaults = SledteamSession::parse(&snapshot.to_string()).unwrap();
+        assert_eq!(defaults.musher_colour(), 12);
+        assert_eq!(defaults.mushbot_colour(mushbot), Some(11));
+        for (name, ansi) in [
+            ("red", 9),
+            ("green", 10),
+            ("yellow", 11),
+            ("blue", 12),
+            ("magenta", 13),
+            ("cyan", 14),
+        ] {
+            snapshot["colours"] = serde_json::json!({"mushbot": name});
+            let session = SledteamSession::parse(&snapshot.to_string()).unwrap();
+            assert_eq!(session.musher_colour(), 12);
+            assert_eq!(session.mushbot_colour(mushbot), Some(ansi));
+        }
+        snapshot["colours"]["mushbot"] = serde_json::json!("orange");
+        assert!(SledteamSession::parse(&snapshot.to_string()).is_err());
+    }
 
     #[test]
     fn integrity_policy_uses_registered_identity_including_explicit_message_targets() {

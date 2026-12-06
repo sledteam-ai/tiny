@@ -128,10 +128,11 @@ impl MessagingUI {
         }
     }
 
-    pub(crate) fn set_nick(&mut self, nick: String, label: &str) {
+    pub(crate) fn set_nick(&mut self, nick: String, label: &str, colour: Option<u8>) {
         let nick_color = self.get_nick_color(&nick);
         self.own_nick = Some(nick);
-        self.input_field.set_nick(label.to_owned(), nick_color);
+        self.input_field
+            .set_nick(label.to_owned(), nick_color, colour);
         // update text field size
         let w = self.width;
         let h = self.height;

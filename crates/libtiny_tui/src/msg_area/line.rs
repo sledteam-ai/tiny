@@ -64,6 +64,10 @@ pub(crate) enum SegStyle {
     Timestamp,
 }
 
+pub(crate) fn participant_foreground(colour: u8) -> u16 {
+    u16::from(colour) | termbox_simple::TB_BOLD
+}
+
 impl StyledString {
     pub(crate) fn style(&self, colors: &Colors) -> Style {
         use SegStyle::*;
@@ -72,7 +76,7 @@ impl StyledString {
             NickColor(idx, managed, speaker_color) => {
                 let color = colors.nick[idx % colors.nick.len()];
                 let fg = if managed && let Some(color) = speaker_color {
-                    u16::from(color) | termbox_simple::TB_BOLD
+                    participant_foreground(color)
                 } else if managed {
                     // More vivid shades of the standard dark and light nick palettes.
                     let bright = match color {
@@ -101,7 +105,7 @@ impl StyledString {
                         131 => 161,
                         _ => color,
                     };
-                    u16::from(bright) | termbox_simple::TB_BOLD
+                    participant_foreground(bright)
                 } else {
                     u16::from(color)
                 };

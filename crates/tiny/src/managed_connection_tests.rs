@@ -9,7 +9,7 @@ use tokio::{
 };
 
 use crate::{
-    history_tests::{CAPABILITIES, Fixture, ME, SERV, run, wait_for},
+    history_tests::{CAPABILITIES, Fixture, ME, SERV, WIDTH, run, wait_for},
     managed_connection,
     sledteam_session::SledteamSession,
 };
@@ -443,10 +443,10 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
         }
         let buffer = fixture.tui.get_front_buffer();
         for (utterance, color) in [
-            ("operator: first live", 14),
-            ("operator: current name: historical line", 14),
-            ("current name: bot reply", 11),
-            ("recorded bot: historical reply", 11),
+            ("operator: first live", 10),
+            ("operator: current name: historical line", 10),
+            ("current name: bot reply", 13),
+            ("recorded bot: historical reply", 13),
         ] {
             let cells = buffer
                 .cells
@@ -455,6 +455,22 @@ fn managed_conversation_uses_role_tags_and_deduplicates_playback_overlap() {
                 .unwrap_or_else(|| panic!("missing {utterance}"));
             assert_eq!(cells[0].fg, color | termbox_simple::TB_BOLD);
         }
+        let prompt = buffer
+            .cells
+            .chunks_exact(usize::from(WIDTH))
+            .find(|row| {
+                row.iter()
+                    .take(10)
+                    .map(|cell| cell.ch)
+                    .eq("operator: ".chars())
+            })
+            .expect("missing input prompt");
+        assert!(
+            prompt[..8]
+                .iter()
+                .all(|cell| cell.fg == 10 | termbox_simple::TB_BOLD)
+        );
+        assert_ne!(prompt[8].fg, prompt[0].fg);
         assert_eq!(screen.matches("first live").count(), 1);
         assert!(!screen.contains("first-wire"));
         assert!(!screen.contains("second-wire"));

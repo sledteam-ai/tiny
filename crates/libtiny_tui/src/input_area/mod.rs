@@ -74,15 +74,12 @@ enum Mode {
 pub(crate) struct Nickname {
     value: String,
     color: usize,
+    managed_colour: Option<u8>,
 }
 
 static NICKNAME_SUFFIX: &str = ": ";
 
 impl Nickname {
-    fn new(value: String, color: usize) -> Nickname {
-        Nickname { value, color }
-    }
-
     /// Calculates the length of the nickname based on given width, including the NICKNAME_SUFFIX.
     /// Width should be the width of the `InputArea`. When length of the nick is 30% or less of the
     /// `TextField` width we show it (returns width of the nick), otherwise we don't (returns 0).
@@ -99,7 +96,10 @@ impl Nickname {
         if self.len(width) > 0 {
             let nick_color = colors.nick[self.color % colors.nick.len()];
             let style = Style {
-                fg: u16::from(nick_color),
+                fg: self.managed_colour.map_or(
+                    u16::from(nick_color),
+                    crate::msg_area::line::participant_foreground,
+                ),
                 bg: colors.user_msg.bg,
             };
             pos_x = termbox::print_chars(tb, pos_x, pos_y, style, self.value.chars());
@@ -123,8 +123,12 @@ impl InputArea {
         }
     }
 
-    pub(crate) fn set_nick(&mut self, value: String, color: usize) {
-        self.nick = Some(Nickname::new(value, color))
+    pub(crate) fn set_nick(&mut self, value: String, color: usize, managed_colour: Option<u8>) {
+        self.nick = Some(Nickname {
+            value,
+            color,
+            managed_colour,
+        })
     }
 
     pub(crate) fn text(&self) -> String {
