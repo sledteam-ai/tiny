@@ -10,7 +10,7 @@ const SERV: &str = "irc";
 const ID: &str = "01J00000000000000000000000";
 struct Client(Rc<Cell<usize>>);
 impl conn::Client for Client {
-    fn send_sledserv_request(&self, _: &str) {
+    fn send_sledserv_request(&self, _: &str, _: Option<&str>) {
         panic!("unexpected request");
     }
     fn get_serv_name(&self) -> &str {

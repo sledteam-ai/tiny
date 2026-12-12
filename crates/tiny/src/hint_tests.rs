@@ -24,7 +24,7 @@ impl conn::Client for Client {
     fn is_nick_accepted(&self) -> bool {
         true
     }
-    fn send_sledserv_request(&self, request: &str) {
+    fn send_sledserv_request(&self, request: &str, _origin: Option<&str>) {
         self.0.borrow_mut().push(request.into());
     }
 }

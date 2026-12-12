@@ -29,7 +29,7 @@ impl Client for WireClient {
     fn join(&self, _: &libtiny_common::ChanNameRef) {
         panic!("browser must never JOIN a channel")
     }
-    fn send_sledserv_request(&self, request: &str) {
+    fn send_sledserv_request(&self, request: &str, _origin: Option<&str>) {
         self.0
             .borrow_mut()
             .push(serde_json::from_str(request).unwrap());

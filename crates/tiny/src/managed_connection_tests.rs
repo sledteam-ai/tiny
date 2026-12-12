@@ -1,7 +1,7 @@
 //! Exercise managed registration and reconnect against a loopback IRC peer.
 
 use libtiny_client::{Client, Event, ServerInfo};
-use libtiny_common::{ChanNameRef, MsgSource};
+use libtiny_common::{ChanName, ChanNameRef, MsgSource};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -353,16 +353,31 @@ fn sledserv_correlates_to_origin_and_ignores_the_previous_address() {
         wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
         command(&fixture, "/trail list").await;
         let old_request = fixture.until(|_| true).await;
-        assert!(old_request.starts_with("PRIVMSG SledServ :"));
+        let request_prefix = format!("@+sledteam/origin={} PRIVMSG SledServ :", &A[1..]);
+        assert!(old_request.starts_with(&request_prefix));
         fixture.reconnect("").await;
         assert_ne!(fixture.nick(), old_nick);
         wait_for(|| fixture.ui.pending_sledserv_origins().is_empty()).await;
         fixture.join(A).await;
         wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
-        command(&fixture, "/trail list").await;
+        let invocation = MsgSource::Chan {
+            serv: SERV.into(),
+            chan: ChanName::new(A.into()),
+        };
+        fixture.join(B).await;
+        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(B))).await;
+        fixture.ui.focus_chan_tab(SERV, ChanNameRef::new(B));
+        crate::cmd::sledteam::send_request(
+            &fixture.ui,
+            &fixture.client,
+            invocation,
+            "trail list",
+            false,
+        );
         let line = fixture.until(|_| true).await;
+        assert!(line.len() + 2 <= 512);
         let request: Value =
-            serde_json::from_str(line.strip_prefix("PRIVMSG SledServ :").unwrap()).unwrap();
+            serde_json::from_str(line.strip_prefix(&request_prefix).unwrap()).unwrap();
         assert_ne!(line, old_request);
         assert_eq!(request["origin"], &A[1..]);
         let packet = |text| {
@@ -371,8 +386,6 @@ fn sledserv_correlates_to_origin_and_ignores_the_previous_address() {
                 "command": "travel.trail.list", "status": "ok", "data": {"message": text}
             })
         };
-        fixture.join(B).await;
-        wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(B))).await;
         fixture
             .send(&[format!(
                 ":SledServ!sled@localhost PRIVMSG {old_nick} :{}",

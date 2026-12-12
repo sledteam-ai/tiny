@@ -131,8 +131,12 @@ pub(crate) fn send_request(
 ) {
     let request_id = ulid::Ulid::new().to_string();
     // Label resolution previously used a raw request with no Terrain origin.
-    let request = encode_request(&src, command, &request_id, !join);
-    if !client.sledserv_request_fits(&request) {
+    let origin = invocation_origin(&src, !join);
+    let candidate = origin
+        .filter(|_| ui.is_managed_server(src.serv_name()))
+        .map(str::to_owned);
+    let request = encode_request(command, &request_id, origin);
+    if !client.sledserv_request_fits(&request, candidate.as_deref()) {
         ui.show_command_feedback(
             &["SledServ request exceeds one IRC message; shorten the command.".to_owned()],
             &MsgTarget::CurrentTab,
@@ -151,30 +155,69 @@ pub(crate) fn send_request(
         );
         return;
     }
-    client.send_sledserv_request(&request);
+    client.send_sledserv_request(&request, candidate.as_deref());
 }
 
 // An address is only a candidate Terrain identity. SledServ determines its kind.
-fn encode_request(
-    src: &MsgSource,
-    command: &str,
-    request_id: &str,
-    include_origin: bool,
-) -> String {
-    let origin = match (src, include_origin) {
+fn invocation_origin(src: &MsgSource, include_origin: bool) -> Option<&str> {
+    match (src, include_origin) {
         (MsgSource::Chan { chan, .. }, true) => chan
             .display()
             .strip_prefix('#')
             .filter(|id| crate::sledteam_session::is_canonical_ulid(id)),
         _ => None,
-    };
-    serde_json::json!({"schema_version":1,"request_id":request_id,"command":command,"origin":origin}).to_string()
+    }
+}
+
+fn encode_request(command: &str, request_id: &str, origin: Option<&str>) -> String {
+    serde_json::json!({"schema_version":1,"request_id":request_id,"command":command,"origin":origin})
+        .to_string()
+}
+
+pub(crate) fn tagged_request_frame(request: &str, origin: &str) -> Option<String> {
+    const FRAME_LIMIT: usize = 512;
+    const VOCAL_MAX_NICK_BYTES: usize = 32;
+
+    if !crate::sledteam_session::is_canonical_ulid(origin) || request.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    let privmsg = format!("PRIVMSG {} :{request}", crate::sledserv::NICK);
+    let frame = format!("@+sledteam/origin={origin} {privmsg}");
+    let relay_bytes = ":!sled@localhost ".len() + VOCAL_MAX_NICK_BYTES + privmsg.len() + 2;
+    (frame.len() + 2 <= FRAME_LIMIT && relay_bytes <= FRAME_LIMIT).then_some(frame)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use libtiny_common::ChanName;
+
+    #[test]
+    fn tagged_frame_checks_complete_byte_budgets() {
+        let id = "01J00000000000000000000000";
+        let relay_prefix = format!(
+            ":{}!sled@localhost PRIVMSG {} :",
+            "n".repeat(32),
+            crate::sledserv::NICK
+        );
+        let max_request_bytes = 512 - relay_prefix.len() - 2;
+        let base = encode_request("", id, Some(id));
+        let padding = max_request_bytes - base.len();
+        let command = format!("{}{}", "é".repeat(padding / 2), "x".repeat(padding % 2));
+        let request = encode_request(&command, id, Some(id));
+        let frame = tagged_request_frame(&request, id).unwrap();
+        assert!(frame.len() + 2 <= 512);
+        assert_eq!(relay_prefix.len() + request.len() + 2, 512);
+        let (tag, body) = frame.split_once(' ').unwrap();
+        assert_eq!(tag, format!("@+sledteam/origin={id}"));
+        let envelope: serde_json::Value =
+            serde_json::from_str(body.strip_prefix("PRIVMSG SledServ :").unwrap()).unwrap();
+        assert_eq!(envelope["origin"], id);
+        assert_eq!(envelope["command"], command);
+        assert!(tagged_request_frame(&format!("{request} "), id).is_none());
+        assert!(tagged_request_frame(&"x".repeat(512), id).is_none());
+        assert!(tagged_request_frame(&request, &id.to_lowercase()).is_none());
+    }
 
     #[test]
     fn sends_only_canonical_addresses_and_preserves_command_body() {
@@ -196,10 +239,9 @@ mod tests {
             };
             let command = "trail add a \"quoted\" name {with braces}";
             let value: serde_json::Value = serde_json::from_str(&encode_request(
-                &source,
                 command,
                 "01J00000000000000000000000",
-                true,
+                invocation_origin(&source, true),
             ))
             .unwrap();
             assert_eq!(value["origin"], serde_json::json!(expected));
@@ -213,10 +255,9 @@ mod tests {
             },
         ] {
             let value: serde_json::Value = serde_json::from_str(&encode_request(
-                &source,
                 "ets",
                 "01J00000000000000000000000",
-                true,
+                invocation_origin(&source, true),
             ))
             .unwrap();
             assert!(value["origin"].is_null());

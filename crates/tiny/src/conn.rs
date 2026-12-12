@@ -26,10 +26,10 @@ pub(crate) trait Client {
         false
     }
 
-    fn sledserv_request_fits(&self, _request: &str) -> bool {
+    fn sledserv_request_fits(&self, _request: &str, _origin: Option<&str>) -> bool {
         true
     }
-    fn send_sledserv_request(&self, request: &str);
+    fn send_sledserv_request(&self, request: &str, _origin: Option<&str>);
 }
 
 impl Client for libtiny_client::Client {
@@ -37,15 +37,24 @@ impl Client for libtiny_client::Client {
         self.request_history(chan, request, before)
     }
 
-    fn sledserv_request_fits(&self, request: &str) -> bool {
+    fn sledserv_request_fits(&self, request: &str, origin: Option<&str>) -> bool {
+        if let Some(origin) = origin {
+            return crate::cmd::sledteam::tagged_request_frame(request, origin).is_some();
+        }
         self.split_privmsg(crate::sledserv::NICK.len(), request)
             .next()
             == Some(request)
     }
 
-    fn send_sledserv_request(&self, request: &str) {
+    fn send_sledserv_request(&self, request: &str, origin: Option<&str>) {
         let mut client = self.clone();
-        client.privmsg(crate::sledserv::NICK, request, false);
+        if let Some(origin) = origin {
+            let frame = crate::cmd::sledteam::tagged_request_frame(request, origin)
+                .expect("tagged SledServ request checked before recording");
+            client.raw_msg(&frame);
+        } else {
+            client.privmsg(crate::sledserv::NICK, request, false);
+        }
     }
 
     fn get_serv_name(&self) -> &str {

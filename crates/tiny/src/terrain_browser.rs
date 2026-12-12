@@ -116,12 +116,12 @@ fn send(
         "origin": null,
     })
     .to_string();
-    if !client.sledserv_request_fits(&envelope) {
+    if !client.sledserv_request_fits(&envelope, None) {
         return apply(ui, request, Err("Unable to request Terrain.".into()));
     }
     ui.sledserv_requests
         .record_browser(origin, &request_id, request);
-    client.send_sledserv_request(&envelope);
+    client.send_sledserv_request(&envelope, None);
 
     let ui = ui.clone();
     tokio::task::spawn_local(async move {
