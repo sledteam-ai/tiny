@@ -333,16 +333,7 @@ fn history_playback_routes_to_tabs_and_merges_live_utterances() {
         assert!(fixture.cursor(A).is_none());
         assert!(!fixture.screen().contains("historical mention"));
 
-        fixture
-            .input
-            .send(term_input::Event::String("/switch Beta".into()))
-            .await
-            .unwrap();
-        fixture
-            .input
-            .send(term_input::Event::Key(term_input::Key::Char('\r')))
-            .await
-            .unwrap();
+        fixture.scroll(term_input::Key::Ctrl('n')).await;
         fixture.expect_history(B).await;
         fixture.send(&[
             format!("@draft/chathistory-end :test BATCH +b chathistory {B}"),

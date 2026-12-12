@@ -38,7 +38,7 @@ fn send_composition(
             );
         } else {
             ui.add_client_err_msg(
-                "You are on the mentions tab, please use `/switch <tab name>` to switch to a tab",
+                "You are on the mentions tab. Select another tab to send a message.",
                 &MsgTarget::CurrentTab,
             );
         }

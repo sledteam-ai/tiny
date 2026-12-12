@@ -5,12 +5,11 @@
 
 use libtiny_common::CommandInfo;
 
-pub(crate) static SLEDTEAM_COMMANDS: [CommandInfo; 9] = [
+pub(crate) static SLEDTEAM_COMMANDS: [CommandInfo; 8] = [
     CommandInfo::new("hint", "/hint", "Explain this channel’s purpose"),
     CommandInfo::new("help", "/help, /?", "Show Sledteam commands"),
     CommandInfo::new("ets", "/ets", "Browse Expeditions, Trails and Spans"),
     CommandInfo::new("clear", "/clear", "Clear screen above cursor"),
-    CommandInfo::new("switch", "/switch <tab>", "Switch to another named tab"),
     CommandInfo::new("close", "/close [reason]", "Close the current tab"),
     CommandInfo::new(
         "quit",

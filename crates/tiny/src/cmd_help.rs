@@ -47,7 +47,6 @@ pub(super) fn print_sledteam_help(args: CmdArgs) {
     ui.add_client_msg("", &MsgTarget::CurrentTab);
     heading(ui, "Session");
     entry(ui, command("clear"));
-    entry(ui, command("switch"));
     entry(ui, command("close"));
     entry(ui, command("quit"));
 

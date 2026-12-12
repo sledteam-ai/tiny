@@ -748,26 +748,6 @@ fn channel_alias_changes_presentation_without_changing_source_identity() {
 }
 
 #[test]
-fn switch_accepts_unique_labels_and_canonical_channels_but_not_ambiguous_labels() {
-    let mut tui = single_line_tui(100, 4);
-    let server = "sled.local";
-    let trail = ChanName::new("#01J00000000000000000000000".to_owned());
-    let span_a = ChanName::new("#01J00000000000000000000001".to_owned());
-    let span_b = ChanName::new("#01J00000000000000000000002".to_owned());
-    tui.new_server_tab(server, None);
-    tui.new_chan_tab_with_alias(server, &trail, Some("Pack sled".to_owned()));
-    tui.new_chan_tab_with_alias(server, &span_a, Some("build".to_owned()));
-    tui.new_chan_tab_with_alias(server, &span_b, Some("build".to_owned()));
-
-    tui.switch("Pack sled");
-    assert!(matches!(tui.current_tab(), MsgSource::Chan { chan, .. } if chan == &trail));
-    tui.switch("build");
-    assert!(matches!(tui.current_tab(), MsgSource::Chan { chan, .. } if chan == &trail));
-    tui.switch(span_b.display());
-    assert!(matches!(tui.current_tab(), MsgSource::Chan { chan, .. } if chan == &span_b));
-}
-
-#[test]
 fn alt_arrows_scroll_each_tab_independently_and_show_indicator() {
     let mut tui = single_line_tui(24, 6);
     let first = "first.example.org";

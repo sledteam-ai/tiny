@@ -33,8 +33,8 @@ mod participant_presentation;
 
 #[path = "command_presentation.rs"]
 mod command_presentation;
+use command_presentation::NOTIFY_CMD;
 pub use command_presentation::command_infos;
-use command_presentation::{NOTIFY_CMD, SWITCH_CMD};
 
 #[derive(Debug)]
 pub(crate) enum TUIRet {
@@ -306,16 +306,6 @@ impl TUI {
             }
             Some("notify") => {
                 self.notify(&mut words, src);
-                CmdResult::Handled
-            }
-            Some("switch") => {
-                match words.next() {
-                    Some(s) => self.switch(s),
-                    None => self.add_client_err_msg(
-                        &format!("Usage: {}", SWITCH_CMD.usage),
-                        &MsgTarget::CurrentTab,
-                    ),
-                }
                 CmdResult::Handled
             }
             Some("reload") => {
@@ -963,69 +953,6 @@ impl TUI {
         let max_scroll = (self.visible_tabs_width() - self.width).max(0);
         self.h_scroll = self.h_scroll.min(max_scroll);
         self.ensure_tab_visible(self.active_idx);
-    }
-
-    pub(crate) fn switch(&mut self, string: &str) {
-        let exact_source = self.tabs.iter().enumerate().find_map(|(idx, tab)| {
-            tab.is_visible()
-                .then_some((idx, &tab.src))
-                .filter(|(_, source)| match source {
-                    MsgSource::Serv { serv } => *serv == string,
-                    MsgSource::Chan { chan, .. } => chan.display() == string,
-                    MsgSource::User { nick, .. } => *nick == string,
-                })
-                .map(|(idx, _)| idx)
-        });
-        if let Some(idx) = exact_source {
-            self.select_tab(idx);
-            return;
-        }
-
-        let exact_visible = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, tab)| tab.is_visible() && tab.visible_name() == string)
-            .map(|(idx, _)| idx)
-            .collect::<Vec<_>>();
-        if let [idx] = exact_visible.as_slice() {
-            self.select_tab(*idx);
-            return;
-        }
-        if exact_visible.len() > 1 {
-            return;
-        }
-
-        let mut next_idx = self.active_idx;
-        for (tab_idx, tab) in self.tabs.iter().enumerate() {
-            if !tab.is_visible() {
-                continue;
-            }
-            match tab.src {
-                MsgSource::Serv { ref serv } => {
-                    if serv.contains(string) {
-                        next_idx = tab_idx;
-                        break;
-                    }
-                }
-                MsgSource::Chan { ref chan, .. } => {
-                    // TODO: Case sensitive matching here is not ideal
-                    if chan.display().contains(string) || tab.visible_name().contains(string) {
-                        next_idx = tab_idx;
-                        break;
-                    }
-                }
-                MsgSource::User { ref nick, .. } => {
-                    if nick.contains(string) {
-                        next_idx = tab_idx;
-                        break;
-                    }
-                }
-            }
-        }
-        if next_idx != self.active_idx {
-            self.select_tab(next_idx);
-        }
     }
 
     fn next_tab_(&mut self) {

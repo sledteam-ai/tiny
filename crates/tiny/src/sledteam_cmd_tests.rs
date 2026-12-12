@@ -5,7 +5,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
     use libtiny_common::ChanName;
     use libtiny_tui::TUI;
     use libtiny_tui::test_utils::buffer_str;
-    use term_input::{Event, Key};
+    use term_input::Key;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
     use tokio::runtime::Builder;
@@ -149,8 +149,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         ui.draw();
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("Loading Terrain"));
         input.press(Key::Esc).await;
-        input.send(Event::String("/switch SledServ".into())).await;
-        input.press(Key::Char('\r')).await;
+        input.press(Key::AltChar('0')).await;
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("No such nick"));
         run_cmd(
             "expedition subtree 01J00000000000000000000000",
