@@ -5,7 +5,7 @@ mod participants;
 
 use crate::cmd::run_cmd;
 use crate::config;
-use crate::sledserv::PendingRequests;
+use crate::sledserv::{PendingRequests, hike};
 use crate::sledteam_session::SledteamSession;
 use libtiny_client::Client;
 use libtiny_common::{ChanNameRef, MsgSource, MsgTarget, TabStyle};
@@ -283,6 +283,7 @@ impl UI {
     delegate_ui!(show_command_feedback(lines: &[String], target: &MsgTarget,));
     delegate_ui!(clear_nicks(serv: &str,));
     delegate_ui!(set_tab_style(style: TabStyle, target: &MsgTarget,));
+    delegate_ui!(chan_tab_exists(serv: &str, chan: &ChanNameRef,) -> bool);
     delegate_ui!(user_tab_exists(serv_name: &str, nick: &str,) -> bool);
     delegate_ui!(get_tab_config(serv_name: &str, chan_name: Option<&ChanNameRef>,) -> TabConfig);
     delegate_ui!(set_tab_config(
@@ -326,7 +327,29 @@ impl UI {
         command: &str,
         request_id: &str,
     ) -> bool {
-        self.sledserv_requests.record(origin, command, request_id)
+        let Some(kind) = hike::Kind::from_command(command) else {
+            return self.sledserv_requests.record(origin, command, request_id);
+        };
+        if !self.sledserv_requests.record_hike(
+            origin,
+            command,
+            request_id,
+            kind,
+            self.focus_revision(),
+        ) {
+            return false;
+        }
+        let deadline = tokio::time::Instant::now() + hike::REQUEST_TIMEOUT;
+        let ui = self.clone();
+        let request_id = request_id.to_owned();
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep_until(deadline).await;
+            if let Some(origin) = ui.sledserv_requests.expire_hike(&request_id) {
+                hike::report_unconfirmed(&ui, &origin);
+                ui.draw();
+            }
+        });
+        true
     }
 
     pub(crate) fn record_sledserv_join(
@@ -344,9 +367,19 @@ impl UI {
     }
 
     pub(crate) fn clear_sledserv_requests(&self, serv: &str) {
-        self.sledserv_requests.clear_server(serv);
+        self.abandon_sledserv_requests(serv, false);
         self.ui
             .terrain_browser_disconnected(serv, "Vocal is disconnected.");
+    }
+
+    pub(crate) fn clear_sledserv_hikes(&self, serv: &str) {
+        self.abandon_sledserv_requests(serv, true);
+    }
+
+    fn abandon_sledserv_requests(&self, serv: &str, hikes_only: bool) {
+        for origin in self.sledserv_requests.clear_server(serv, hikes_only) {
+            hike::report_unconfirmed(self, &origin);
+        }
     }
 
     pub(crate) fn consume_sledserv_reply(
@@ -358,9 +391,12 @@ impl UI {
         let Some(response) = self.sledserv_requests.consume(serv, sender, msg) else {
             return (sender.eq_ignore_ascii_case(crate::sledserv::NICK)
                 && (crate::sledserv::is_span_creation_response(msg)
-                    || crate::sledserv::is_browser_response(msg)))
+                    || crate::sledserv::is_browser_or_hike_response(msg)))
             .then_some(SledservReply::Displayed);
         };
+        if let Some(reply) = response.hike {
+            return Some(hike::present(self, &response.origin, reply));
+        }
         if let Some((request, result)) = response.browser {
             terrain_browser::apply(self, request, result);
             return Some(SledservReply::Displayed);
@@ -507,6 +543,7 @@ pub(crate) enum SledservReply {
     Displayed,
     Join { ulid: String, label: String },
     BackgroundJoin { ulid: String, label: String },
+    HikeJoin(hike::Join),
 }
 
 #[cfg(test)]

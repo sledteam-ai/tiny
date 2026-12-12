@@ -14,12 +14,36 @@ pub(crate) enum JoinFocus {
     Background,
 }
 
+pub(crate) enum AccessOutcome {
+    AlreadyJoined,
+    Joined,
+    Refused(String),
+    Unsent(&'static str),
+    Unconfirmed(&'static str),
+}
+
+impl AccessOutcome {
+    pub(crate) fn into_result(self) -> Result<(), String> {
+        match self {
+            Self::AlreadyJoined | Self::Joined => Ok(()),
+            Self::Refused(message) => Err(message),
+            Self::Unsent(message) | Self::Unconfirmed(message) => Err(message.to_owned()),
+        }
+    }
+}
+
 // Completion returns whether the caller still wants focus after access succeeds.
-type AccessFocus = Box<dyn FnOnce(Result<(), String>) -> bool>;
+type AccessFocus = Box<dyn FnOnce(AccessOutcome) -> bool>;
 
 struct PendingJoin {
     focus: JoinFocus,
-    access: Option<AccessFocus>,
+    access: Vec<AccessFocus>,
+}
+
+enum JoinSubmission {
+    Coalesced,
+    Start,
+    Repeat,
 }
 
 #[derive(Default)]
@@ -58,51 +82,60 @@ impl JoinIntents {
             };
             pending
         };
-        for access in pending.into_values().filter_map(|join| join.access) {
-            access(Err("Vocal is disconnected.".into()));
+        for access in pending.into_values().flat_map(|join| join.access) {
+            access(AccessOutcome::Unconfirmed("Vocal is disconnected."));
         }
     }
 
     pub(crate) fn cancel(&self, serv: &str, chan: &ChanNameRef) {
-        self.fail(serv, chan, "Channel access was cancelled.");
+        self.finish_failure(serv, chan, || {
+            AccessOutcome::Unconfirmed("Channel access was cancelled.")
+        });
     }
 
-    fn fail(&self, serv: &str, chan: &ChanNameRef, message: &str) {
-        let access = self.0.borrow_mut().get_mut(serv).and_then(|connection| {
+    fn refuse(&self, serv: &str, chan: &ChanNameRef, message: &str) {
+        self.finish_failure(serv, chan, || AccessOutcome::Refused(message.to_owned()));
+    }
+
+    fn finish_failure(&self, serv: &str, chan: &ChanNameRef, outcome: impl Fn() -> AccessOutcome) {
+        let pending = self.0.borrow_mut().get_mut(serv).and_then(|connection| {
             connection.retrying.remove(chan);
-            connection.pending.remove(chan).and_then(|join| join.access)
+            connection.pending.remove(chan)
         });
-        if let Some(access) = access {
-            access(Err(message.to_owned()));
+        if let Some(pending) = pending {
+            for complete in pending.access {
+                complete(outcome());
+            }
         }
     }
 
-    fn request(&self, serv: &str, chan: &ChanNameRef, request: PendingJoin) -> bool {
+    fn request(&self, serv: &str, chan: &ChanNameRef, request: PendingJoin) -> JoinSubmission {
         let focus = request.focus;
+        let repeat = match focus {
+            JoinFocus::Foreground => JoinSubmission::Repeat,
+            JoinFocus::Background => JoinSubmission::Coalesced,
+        };
         let mut connections = self.0.borrow_mut();
         let connection = connections.entry(serv.to_owned()).or_default();
         if connection.joined.contains(chan) {
             connection.pending.remove(chan);
             // Preserve the existing foreground path, including its repeated JOIN send.
-            return focus == JoinFocus::Foreground;
+            return repeat;
         }
         if connection.ended {
             // Foreground commands retain their existing send behaviour while offline.
-            return focus == JoinFocus::Foreground;
+            return repeat;
         }
         if let Some(pending) = connection.pending.get_mut(chan) {
             if focus == JoinFocus::Foreground {
                 pending.focus = focus;
             }
-            if request.access.is_some() {
-                // A new dialog may adopt the same in-flight JOIN after Escape.
-                pending.access = request.access;
-            }
+            pending.access.extend(request.access);
             // Explicit commands still send JOIN on every invocation, as before.
-            return focus == JoinFocus::Foreground;
+            return repeat;
         }
         connection.pending.insert(chan.to_owned(), request);
-        true
+        JoinSubmission::Start
     }
 }
 
@@ -163,10 +196,12 @@ pub(crate) fn access_canonical(
     client: Option<&dyn Client>,
     serv: &str,
     ulid: &str,
-    complete: impl FnOnce(Result<(), String>) -> bool + 'static,
+    complete: impl FnOnce(AccessOutcome) -> bool + 'static,
 ) {
-    let Some(client) = client.filter(|client| client.is_nick_accepted()) else {
-        complete(Err("Vocal is disconnected.".into()));
+    let Some(client) =
+        client.filter(|client| client.get_serv_name() == serv && client.is_nick_accepted())
+    else {
+        complete(AccessOutcome::Unsent("Vocal is disconnected."));
         return;
     };
     if ui
@@ -176,14 +211,14 @@ pub(crate) fn access_canonical(
         .get(serv)
         .is_some_and(|connection| connection.ended)
     {
-        complete(Err("Vocal is disconnected.".into()));
+        complete(AccessOutcome::Unsent("Vocal is disconnected."));
         return;
     }
 
     let channel = canonical_channel(ulid);
     if ui.joins.is_joined(serv, &channel) {
         ui.new_chan_tab(serv, &channel);
-        if complete(Ok(())) {
+        if complete(AccessOutcome::AlreadyJoined) {
             ui.focus_chan_tab(serv, &channel);
         }
         return;
@@ -227,11 +262,22 @@ fn join(
     }
     let config = ui.get_tab_config(serv, Some(channel));
     ui.set_tab_config(serv, Some(channel), config);
-    if ui
-        .joins
-        .request(serv, channel, PendingJoin { focus, access })
-    {
-        client.join(channel);
+    let request = PendingJoin {
+        focus,
+        access: access.into_iter().collect(),
+    };
+    match ui.joins.request(serv, channel, request) {
+        JoinSubmission::Coalesced => {}
+        JoinSubmission::Repeat => {
+            client.join(channel);
+        }
+        JoinSubmission::Start => {
+            if !client.join(channel) {
+                ui.joins.finish_failure(serv, channel, || {
+                    AccessOutcome::Unsent("Unable to queue IRC JOIN.")
+                });
+            }
+        }
     }
 }
 
@@ -248,10 +294,13 @@ pub(crate) fn own_join(ui: &UI, serv: &str, chan: &ChanNameRef) {
     };
     ui.new_chan_tab(serv, chan);
     let (focus, access_focus) = match pending {
-        Some(join) => (
-            join.focus,
-            join.access.is_some_and(|complete| complete(Ok(()))),
-        ),
+        Some(join) => {
+            let mut wants_focus = false;
+            for complete in join.access {
+                wants_focus |= complete(AccessOutcome::Joined);
+            }
+            (join.focus, wants_focus)
+        }
         None => (JoinFocus::Foreground, false),
     };
     if focus == JoinFocus::Foreground || access_focus {
@@ -278,7 +327,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
         Event::ChannelJoinError { chan, msg }
             if msg == &format!("Unable to join {}.", chan.display()) =>
         {
-            ui.joins.fail(serv, chan, msg);
+            ui.joins.refuse(serv, chan, msg);
         }
         Event::ChannelJoinError { chan, .. } => {
             ui.joins
@@ -295,7 +344,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                 params,
             } if params.len() >= 3 => {
                 ui.joins
-                    .fail(serv, ChanNameRef::new(&params[1]), &params[2]);
+                    .refuse(serv, ChanNameRef::new(&params[1]), &params[2]);
             }
             // Retry progress is emitted before the original numeric. A dynamic JOIN with
             // no retry scheduled is terminal; an active NickServ retry retains its intent.
@@ -308,7 +357,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                     .get(serv)
                     .is_some_and(|connection| connection.retrying.contains(chan));
                 if !retrying {
-                    ui.joins.fail(serv, chan, &params[2]);
+                    ui.joins.refuse(serv, chan, &params[2]);
                 }
             }
             Cmd::Other { cmd, params }

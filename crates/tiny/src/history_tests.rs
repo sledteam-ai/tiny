@@ -261,12 +261,16 @@ impl Drop for Fixture {
 }
 
 pub(crate) fn run(test: impl Future<Output = ()>) {
+    run_with_timeout(WAIT * 3, test);
+}
+
+pub(crate) fn run_with_timeout(deadline: Duration, test: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     tokio::task::LocalSet::new()
-        .block_on(&runtime, async { timeout(WAIT * 3, test).await })
+        .block_on(&runtime, async { timeout(deadline, test).await })
         .unwrap();
 }
 

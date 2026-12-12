@@ -5,10 +5,13 @@
 use crate::ui::terrain_browser::{BrowserRequest, INVENTORY_COMMAND, SUBTREE_COMMAND};
 use libtiny_common::MsgSource;
 use serde::Deserialize;
-use yaml_serde::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use yaml_serde::Value;
+
+#[path = "sledserv_hike.rs"]
+pub(crate) mod hike;
 
 pub(crate) const NICK: &str = "SledServ";
 
@@ -30,6 +33,7 @@ enum Continuation {
     Display,
     JoinChannel,
     SpanCreated,
+    Hike(hike::Kind, Option<u64>),
 }
 
 pub(crate) struct LocalResponse {
@@ -39,6 +43,7 @@ pub(crate) struct LocalResponse {
     pub(crate) join_ulid: Option<String>,
     pub(crate) join_label: Option<String>,
     pub(crate) background_join: bool,
+    pub(crate) hike: Option<hike::Reply>,
     pub(crate) browser: Option<(BrowserRequest, Result<Option<Value>, String>)>,
 }
 
@@ -64,6 +69,7 @@ struct ResponseError {
     message: String,
     #[serde(default)]
     usage: Vec<String>,
+    position: Option<Value>,
 }
 
 impl PendingRequests {
@@ -75,6 +81,30 @@ impl PendingRequests {
             Continuation::Display
         };
         self.record_with_continuation(origin, command, request_id, continuation)
+    }
+
+    pub(crate) fn record_hike(
+        &self,
+        origin: MsgSource,
+        command: &str,
+        id: &str,
+        kind: hike::Kind,
+        focus_revision: Option<u64>,
+    ) -> bool {
+        self.record_with_continuation(
+            origin,
+            command,
+            id,
+            Continuation::Hike(kind, focus_revision),
+        )
+    }
+
+    pub(crate) fn expire_hike(&self, id: &str) -> Option<MsgSource> {
+        let mut pending = self.inner.borrow_mut();
+        let index = pending.iter().position(|request| {
+            request.request_id == id && matches!(request.continuation, Continuation::Hike(..))
+        })?;
+        pending.remove(index).map(|request| request.origin)
     }
 
     pub(crate) fn record_join(&self, origin: MsgSource, command: &str, request_id: &str) -> bool {
@@ -122,6 +152,9 @@ impl PendingRequests {
         let response_command_prefix = match command_name {
             _ if let Continuation::Browser(browser) = &continuation => {
                 browser.response_command().to_owned()
+            }
+            _ if let Continuation::Hike(kind, _) = continuation => {
+                kind.response_command().to_owned()
             }
             "span" if matches!(continuation, Continuation::SpanCreated) => {
                 "travel.span.add".to_owned()
@@ -177,7 +210,9 @@ impl PendingRequests {
                 && (response.command == request.response_command_prefix
                     || (!matches!(
                         request.continuation,
-                        Continuation::SpanCreated | Continuation::Browser(_)
+                        Continuation::SpanCreated
+                            | Continuation::Browser(_)
+                            | Continuation::Hike(..)
                     ) && response
                         .command
                         .strip_prefix(&request.response_command_prefix)
@@ -188,6 +223,19 @@ impl PendingRequests {
         let request = pending.remove(idx).unwrap();
         drop(pending);
 
+        if let Continuation::Hike(kind, revision) = request.continuation {
+            let reply = hike::interpret(response, kind, request.origin.clone(), revision);
+            return Some(LocalResponse {
+                origin: request.origin,
+                lines: Vec::new(),
+                is_feedback: false,
+                join_ulid: None,
+                join_label: None,
+                background_join: false,
+                hike: Some(reply),
+                browser: None,
+            });
+        }
         if let Continuation::Browser(browser) = request.continuation {
             let result = match response.outcome {
                 Outcome::Ok { data } => Ok(data),
@@ -200,6 +248,7 @@ impl PendingRequests {
                 join_ulid: None,
                 join_label: None,
                 background_join: false,
+                hike: None,
                 browser: Some((browser, result)),
             });
         }
@@ -265,14 +314,24 @@ impl PendingRequests {
             join_ulid,
             join_label,
             background_join,
+            hike: None,
             browser: None,
         })
     }
 
-    pub(crate) fn clear_server(&self, serv: &str) {
-        self.inner
-            .borrow_mut()
-            .retain(|request| request.origin.serv_name() != serv);
+    pub(crate) fn clear_server(&self, serv: &str, hikes_only: bool) -> Vec<MsgSource> {
+        let mut abandoned = Vec::new();
+        self.inner.borrow_mut().retain(|request| {
+            if request.origin.serv_name() != serv {
+                return true;
+            }
+            if matches!(request.continuation, Continuation::Hike(..)) {
+                abandoned.push(request.origin.clone());
+                return false;
+            }
+            hikes_only
+        });
+        abandoned
     }
 
     #[cfg(test)]
@@ -498,10 +557,13 @@ pub(crate) fn is_span_creation_response(msg: &str) -> bool {
     })
 }
 
-pub(crate) fn is_browser_response(msg: &str) -> bool {
+pub(crate) fn is_browser_or_hike_response(msg: &str) -> bool {
     serde_json::from_str::<Response>(msg).is_ok_and(|response| {
         response.schema_version == 1
-            && matches!(response.command.as_str(), INVENTORY_COMMAND | SUBTREE_COMMAND)
+            && matches!(
+                response.command.as_str(),
+                INVENTORY_COMMAND | SUBTREE_COMMAND | "travel.trail.hike" | "travel.span.hike"
+            )
             && response.request_id.as_deref().is_some_and(valid_request_id)
     })
 }
@@ -509,33 +571,6 @@ pub(crate) fn is_browser_response(msg: &str) -> bool {
 fn valid_request_id(id: &str) -> bool {
     id.parse::<ulid::Ulid>()
         .is_ok_and(|parsed| parsed.to_string().eq_ignore_ascii_case(id))
-}
-
-/// Bound pending replies to the same connection task token as JOIN intents.
-/// A retiring task must not clear requests registered for its replacement.
-pub(crate) struct ConnectionLifetime<'a> {
-    ui: &'a crate::ui::UI,
-    connection: crate::joins::ConnectionLifetime<'a>,
-    serv: &'a str,
-}
-impl<'a> ConnectionLifetime<'a> {
-    pub(crate) fn begin(ui: &'a crate::ui::UI, serv: &'a str) -> Self {
-        Self {
-            ui,
-            connection: crate::joins::ConnectionLifetime::begin(&ui.joins, serv),
-            serv,
-        }
-    }
-    pub(crate) fn is_current(&self) -> bool {
-        self.connection.is_current()
-    }
-}
-impl Drop for ConnectionLifetime<'_> {
-    fn drop(&mut self) {
-        if self.is_current() {
-            self.ui.clear_sledserv_requests(self.serv);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -548,4 +583,4 @@ mod correlation_tests;
 
 #[path = "sledserv_reply.rs"]
 mod reply;
-pub(crate) use reply::apply_reply;
+pub(crate) use reply::{ConnectionLifetime, apply_reply};

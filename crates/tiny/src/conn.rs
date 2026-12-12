@@ -20,7 +20,9 @@ pub(crate) trait Client {
         true
     }
 
-    fn join(&self, _chan: &ChanNameRef) {}
+    fn join(&self, _chan: &ChanNameRef) -> bool {
+        false
+    }
 
     fn request_history(&self, _chan: &ChanNameRef, _request: u64, _before: Option<&str>) -> bool {
         false
@@ -73,9 +75,8 @@ impl Client for libtiny_client::Client {
         self.receives_multiline()
     }
 
-    fn join(&self, chan: &ChanNameRef) {
-        let mut client = (*self).clone();
-        libtiny_client::Client::join(&mut client, std::iter::once(chan));
+    fn join(&self, chan: &ChanNameRef) -> bool {
+        self.try_join(std::iter::once(chan))
     }
 }
 
@@ -368,6 +369,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
         }
 
         ERROR { msg } => {
+            ui.clear_sledserv_requests(serv);
             if msg == SLEDTEAM_SHUTDOWN_ERROR {
                 ui.mark_intentional_shutdown(serv);
             }

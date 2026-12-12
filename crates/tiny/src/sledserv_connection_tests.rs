@@ -22,8 +22,9 @@ impl conn::Client for Client {
     fn is_nick_accepted(&self) -> bool {
         true
     }
-    fn join(&self, _: &ChanNameRef) {
+    fn join(&self, _: &ChanNameRef) -> bool {
         self.0.set(self.0.get() + 1);
+        true
     }
 }
 fn origin() -> MsgSource {

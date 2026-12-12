@@ -70,7 +70,7 @@ pub(super) fn act(
             ui.set_sledteam_channel_label(&serv, &tract, label);
             crate::joins::access_canonical(ui, client, &serv, &tract, {
                 let tract = tract.clone();
-                move |result| tui.finish_terrain_access(&invocation, &tract, result)
+                move |result| tui.finish_terrain_access(&invocation, &tract, result.into_result())
             });
         }
     }

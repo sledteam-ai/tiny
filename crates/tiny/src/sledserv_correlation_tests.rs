@@ -109,7 +109,7 @@ fn cleanup_is_scoped_to_server() {
     let pending = PendingRequests::default();
     assert!(pending.record(origin("irc", "#first"), "ets", A));
     assert!(pending.record(origin("other", "#second"), "ets", B));
-    pending.clear_server("irc");
+    pending.clear_server("irc", false);
     assert_eq!(pending.origins(), [origin("other", "#second")]);
     assert!(
         pending

@@ -364,6 +364,12 @@ impl TUI {
         }
     }
 
+    pub fn chan_tab_exists(&self, serv: &str, chan: &ChanNameRef) -> bool {
+        self.inner
+            .upgrade()
+            .is_some_and(|tui| tui.borrow().chan_tab_exists(serv, chan))
+    }
+
     pub fn user_tab_exists(&self, serv_name: &str, nick: &str) -> bool {
         match self.inner.upgrade() {
             Some(tui) => tui.borrow().user_tab_exists(serv_name, nick),

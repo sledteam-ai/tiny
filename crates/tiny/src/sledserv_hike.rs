@@ -1,0 +1,273 @@
+//! Report committed Terrain receipts and hand the terminal JOIN to native access.
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use libtiny_common::{MsgSource, MsgTarget};
+use serde::Deserialize;
+use yaml_serde::Value;
+
+use super::{Outcome, Response};
+use crate::{
+    conn::Client,
+    joins::{AccessOutcome, access_canonical},
+    sledteam_session::is_canonical_ulid,
+    ui::{SledservReply, UI},
+};
+
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const ACCESS_TIMEOUT: Duration = Duration::from_secs(10);
+const UNCONFIRMED: &str =
+    "Establishment could not be confirmed. Inspect Terrain and sled position through /ets.";
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Kind {
+    Trail,
+    Span,
+}
+
+impl Kind {
+    pub(crate) fn from_command(command: &str) -> Option<Self> {
+        let mut words = command.trim_start_matches('/').split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("trail"), Some("hike")) => Some(Self::Trail),
+            (Some("span"), Some("hike")) => Some(Self::Span),
+            _ => None,
+        }
+    }
+
+    pub(super) fn response_command(self) -> &'static str {
+        match self {
+            Self::Trail => "travel.trail.hike",
+            Self::Span => "travel.span.hike",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Trail => "Trail",
+            Self::Span => "Span",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Entity {
+    kind: Kind,
+    ulid: String,
+    name: String,
+    parent_id: String,
+    effects: Option<Effects>,
+}
+
+#[derive(Deserialize)]
+struct Position {
+    expedition_id: String,
+    trail_id: String,
+    effects: Option<Effects>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum Effects {
+    Degraded { stage: String, detail: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+enum Membership {
+    Join {
+        channel_ulid: String,
+        label: Option<String>,
+    },
+}
+
+pub(crate) struct Join {
+    origin: MsgSource,
+    focus_revision: Option<u64>,
+    entity: Entity,
+}
+
+pub(crate) struct Reply {
+    pub(super) lines: Vec<String>,
+    pub(super) join: Option<Join>,
+}
+
+pub(super) fn interpret(
+    response: Response,
+    expected: Kind,
+    origin: MsgSource,
+    focus_revision: Option<u64>,
+) -> Reply {
+    let mut lines = Vec::new();
+    let mut join = None;
+    match response.outcome {
+        Outcome::Error { ref error } => {
+            show_position(error.position.as_ref(), &mut lines);
+            lines.extend(super::format_response(response, ""));
+        }
+        Outcome::Ok { data } => {
+            let position_field = data.as_ref().and_then(|data| data.get("position"));
+            let position = show_position(position_field, &mut lines);
+            let entity = field::<Entity>(data.as_ref(), "entity").filter(|entity| {
+                entity.kind == expected
+                    && is_canonical_ulid(&entity.ulid)
+                    && is_canonical_ulid(&entity.parent_id)
+                    && entity.ulid != entity.parent_id
+                    && !entity.name.trim().is_empty()
+                    && !entity.name.contains(['\r', '\n', '\0'])
+            });
+            if let Some(entity) = entity {
+                lines.push(format!(
+                    "Established {} {} ({}) under {}.",
+                    expected.name(),
+                    entity.name,
+                    entity.ulid,
+                    entity.parent_id
+                ));
+                show_effects(entity.effects.as_ref(), &mut lines);
+                let valid_position = position_field.is_none()
+                    || position.is_some_and(|position| {
+                        expected == Kind::Span && position.trail_id == entity.parent_id
+                    });
+                let membership = field(data.as_ref(), "membership");
+                if valid_position
+                    && matches!(
+                        membership,
+                        Some(Membership::Join { channel_ulid, label })
+                            if channel_ulid == entity.ulid && label.as_deref().is_none_or(|label| label == entity.name)
+                    )
+                {
+                    join = Some(Join {
+                        origin,
+                        focus_revision,
+                        entity,
+                    });
+                } else {
+                    lines.push("Unable to join the established conversation. SledServ returned an invalid access instruction.".to_owned());
+                }
+            } else {
+                lines.push("SledServ returned an invalid establishment receipt.".to_owned());
+                lines.push(UNCONFIRMED.to_owned());
+            }
+        }
+    }
+    Reply { lines, join }
+}
+
+fn field<T: serde::de::DeserializeOwned>(data: Option<&Value>, name: &str) -> Option<T> {
+    yaml_serde::from_value(data?.get(name)?.clone()).ok()
+}
+
+fn show_position(value: Option<&Value>, lines: &mut Vec<String>) -> Option<Position> {
+    let value = value?;
+    let position = yaml_serde::from_value::<Position>(value.clone())
+        .ok()
+        .filter(|position| {
+            is_canonical_ulid(&position.expedition_id) && is_canonical_ulid(&position.trail_id)
+        });
+    if let Some(position) = &position {
+        lines.push(format!(
+            "Sled positioned on Trail {} in Expedition {}.",
+            position.trail_id, position.expedition_id
+        ));
+        show_effects(position.effects.as_ref(), lines);
+    } else {
+        lines.push(
+            "SledServ returned an invalid position receipt. Inspect sled position through /ets."
+                .to_owned(),
+        );
+    }
+    position
+}
+
+fn show_effects(effects: Option<&Effects>, lines: &mut Vec<String>) {
+    if let Some(Effects::Degraded { stage, detail }) = effects {
+        lines.push(format!("Workbench warning ({stage}): {detail}"));
+    }
+}
+
+pub(crate) fn report_unconfirmed(ui: &UI, origin: &MsgSource) {
+    report(ui, origin, &[UNCONFIRMED.to_owned()]);
+}
+
+pub(crate) fn report(ui: &UI, origin: &MsgSource, lines: &[String]) {
+    let target = match origin {
+        MsgSource::Chan { serv, chan } if ui.chan_tab_exists(serv, chan) => origin.to_target(),
+        MsgSource::User { serv, nick } if ui.user_tab_exists(serv, nick) => origin.to_target(),
+        _ => MsgTarget::Server {
+            serv: origin.serv_name(),
+        },
+    };
+    for line in lines {
+        ui.add_client_msg(line, &target);
+    }
+}
+
+impl Join {
+    pub(super) fn apply(self, ui: &UI, client: &dyn Client) {
+        let serv = self.origin.serv_name().to_owned();
+        let ulid = self.entity.ulid.clone();
+        ui.set_sledteam_channel_label(&serv, &ulid, self.entity.name.clone());
+
+        // Expiry releases presentation state while JOIN intent stays in the native
+        // access machinery for late membership events and any existing IRC retries.
+        let reporting = Rc::new(RefCell::new(Some((ui.clone(), self))));
+        access_canonical(ui, Some(client), &serv, &ulid, {
+            let reporting = reporting.clone();
+            move |outcome| {
+                reporting.borrow_mut().take().is_some_and(|(ui, join)| {
+                    let focus = matches!(
+                        outcome,
+                        AccessOutcome::AlreadyJoined | AccessOutcome::Joined
+                    ) && ui.current_tab().as_ref() == Some(&join.origin)
+                        && ui.focus_revision() == join.focus_revision;
+                    join.report_access(&ui, outcome);
+                    focus
+                })
+            }
+        });
+        if reporting.borrow().is_some() {
+            let deadline = tokio::time::Instant::now() + ACCESS_TIMEOUT;
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep_until(deadline).await;
+                if let Some((ui, join)) = reporting.borrow_mut().take() {
+                    join.report_access(
+                        &ui,
+                        AccessOutcome::Unconfirmed("JOIN confirmation timed out."),
+                    );
+                    ui.draw();
+                }
+            });
+        }
+    }
+
+    fn report_access(&self, ui: &UI, outcome: AccessOutcome) {
+        let name = &self.entity.name;
+        let line = match outcome {
+            AccessOutcome::AlreadyJoined => format!("Already joined {name}."),
+            AccessOutcome::Joined => format!("Joined {name}."),
+            AccessOutcome::Refused(reason) => {
+                format!("Established {name}, but access was refused: {reason}")
+            }
+            AccessOutcome::Unsent(reason) => {
+                format!("Established {name}, but JOIN could not be sent: {reason}")
+            }
+            AccessOutcome::Unconfirmed(reason) => {
+                format!("Established {name}, but access could not be confirmed: {reason}")
+            }
+        };
+        report(ui, &self.origin, &[line]);
+    }
+}
+
+pub(crate) fn present(ui: &UI, origin: &MsgSource, reply: Reply) -> SledservReply {
+    report(ui, origin, &reply.lines);
+    reply
+        .join
+        .map_or(SledservReply::Displayed, SledservReply::HikeJoin)
+}
+
+#[cfg(test)]
+#[path = "sledserv_hike_tests.rs"]
+mod tests;

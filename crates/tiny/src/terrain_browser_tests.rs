@@ -26,7 +26,7 @@ impl Client for WireClient {
     fn is_nick_accepted(&self) -> bool {
         true
     }
-    fn join(&self, _: &libtiny_common::ChanNameRef) {
+    fn join(&self, _: &libtiny_common::ChanNameRef) -> bool {
         panic!("browser must never JOIN a channel")
     }
     fn send_sledserv_request(&self, request: &str, _origin: Option<&str>) {

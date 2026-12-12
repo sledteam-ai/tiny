@@ -280,7 +280,15 @@ impl Client {
     where
         I: Iterator<Item = &'a ChanNameRef> + 'a,
     {
-        self.msg_chan.try_send(Cmd::Msg(wire::join(chans))).unwrap()
+        assert!(self.try_join(chans), "unable to queue IRC JOIN");
+    }
+
+    /// Queue a native JOIN and report whether the connection accepted it for sending.
+    pub fn try_join<'a, I>(&self, chans: I) -> bool
+    where
+        I: Iterator<Item = &'a ChanNameRef> + 'a,
+    {
+        self.msg_chan.try_send(Cmd::Msg(wire::join(chans))).is_ok()
     }
 
     /// Leave a channel.

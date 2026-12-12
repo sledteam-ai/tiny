@@ -1344,6 +1344,10 @@ impl TUI {
         self.apply_to_target(target, false, &mut |tab: &mut Tab, _| tab.widget.clear());
     }
 
+    pub(crate) fn chan_tab_exists(&self, serv: &str, chan: &ChanNameRef) -> bool {
+        self.find_chan_tab_idx(serv, chan).is_some()
+    }
+
     // TODO: Maybe remove this and add a `create: bool` field to MsgTarget::User
     pub(crate) fn user_tab_exists(&self, serv_: &str, nick_: &str) -> bool {
         self.find_user_tab_idx(serv_, nick_).is_some()

@@ -10,7 +10,10 @@ use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 const SERV: &str = "irc";
 const ULID: &str = "01J00000000000000000000000";
 
-struct TestClient(Cell<usize>);
+struct TestClient {
+    sends: Cell<usize>,
+    fail_send: Cell<bool>,
+}
 impl Client for TestClient {
     fn send_sledserv_request(&self, _: &str, _: Option<&str>) {
         panic!("unexpected request");
@@ -24,8 +27,9 @@ impl Client for TestClient {
     fn is_nick_accepted(&self) -> bool {
         true
     }
-    fn join(&self, _: &ChanNameRef) {
-        self.0.set(self.0.get() + 1);
+    fn join(&self, _: &ChanNameRef) -> bool {
+        self.sends.set(self.sends.get() + 1);
+        !self.fail_send.get()
     }
 }
 
@@ -39,7 +43,14 @@ fn run(test: impl FnOnce(UI, TUI, TestClient)) {
         let (tui, _events) = TUI::run_test(80, 12, ReceiverStream::new(receiver).map(Ok));
         tui.new_server_tab(SERV, None);
         let ui = UI::new(tui.clone(), None, SledteamSession::default());
-        test(ui, tui, TestClient(Cell::new(0)));
+        test(
+            ui,
+            tui,
+            TestClient {
+                sends: Cell::new(0),
+                fail_send: Cell::new(false),
+            },
+        );
     });
 }
 
@@ -114,7 +125,7 @@ fn foreground_overrides_background_and_cannot_be_downgraded() {
         join_background(&client, &ui, ULID);
         join_canonical(&client, &ui, SERV, ULID);
         join_background(&client, &ui, ULID);
-        assert_eq!(client.0.get(), 2);
+        assert_eq!(client.sends.get(), 2);
         receive(&ui, &client, Cmd::JOIN { chan: channel() });
         assert_eq!(
             tui.current_tab(),
@@ -133,13 +144,13 @@ fn repeated_background_requests_coalesce_and_already_joined_leaves_no_intent() {
         for _ in 0..3 {
             join_background(&client, &ui, ULID);
         }
-        assert_eq!(client.0.get(), 1);
+        assert_eq!(client.sends.get(), 1);
         assert_eq!(pending(&ui), 1);
         receive(&ui, &client, Cmd::JOIN { chan: channel() });
         for _ in 0..3 {
             join_background(&client, &ui, ULID);
         }
-        assert_eq!(client.0.get(), 1);
+        assert_eq!(client.sends.get(), 1);
         assert_eq!(pending(&ui), 0);
         assert_eq!(tui.current_tab(), focused);
         // A later unsolicited self JOIN must not inherit stale background intent.
@@ -167,7 +178,7 @@ fn disconnect_and_reconnect_clear_intent_and_membership() {
         crate::conn::handle_conn_ev(&ui, &client, libtiny_client::Event::Connected);
         join_background(&client, &ui, ULID);
         assert_eq!(pending(&ui), 1);
-        assert_eq!(client.0.get(), 3);
+        assert_eq!(client.sends.get(), 3);
         let lifetime = ConnectionLifetime::begin(&ui.joins, SERV);
         join_background(&client, &ui, ULID);
         drop(lifetime);
@@ -291,6 +302,50 @@ fn part_and_kick_allow_a_fresh_background_join() {
         );
         join_background(&client, &ui, ULID);
         assert_eq!(pending(&ui), 1);
-        assert_eq!(client.0.get(), 2);
+        assert_eq!(client.sends.get(), 2);
+    });
+}
+
+#[test]
+fn canonical_access_shares_one_join_and_confirms_each_waiter() {
+    run(|ui, _, client| {
+        let confirmations = Rc::new(Cell::new(0));
+        for _ in 0..2 {
+            let confirmations = confirmations.clone();
+            access_canonical(&ui, Some(&client), SERV, ULID, move |outcome| {
+                assert!(matches!(outcome, AccessOutcome::Joined));
+                confirmations.set(confirmations.get() + 1);
+                false
+            });
+        }
+        assert_eq!(client.sends.get(), 1);
+        assert_eq!(confirmations.get(), 0);
+        receive(&ui, &client, Cmd::JOIN { chan: channel() });
+        assert_eq!(confirmations.get(), 2);
+        access_canonical(&ui, Some(&client), SERV, ULID, |outcome| {
+            assert!(matches!(outcome, AccessOutcome::AlreadyJoined));
+            false
+        });
+        assert_eq!(client.sends.get(), 1);
+    });
+}
+
+#[test]
+fn failed_duplicate_send_preserves_access_to_an_already_pending_join() {
+    run(|ui, _, client| {
+        let confirmed = Rc::new(Cell::new(false));
+        access_canonical(&ui, Some(&client), SERV, ULID, {
+            let confirmed = confirmed.clone();
+            move |outcome| {
+                assert!(matches!(outcome, AccessOutcome::Joined));
+                confirmed.set(true);
+                false
+            }
+        });
+        client.fail_send.set(true);
+        join_canonical(&client, &ui, SERV, ULID);
+        assert_eq!(client.sends.get(), 2);
+        receive(&ui, &client, Cmd::JOIN { chan: channel() });
+        assert!(confirmed.get());
     });
 }
