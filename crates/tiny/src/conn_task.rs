@@ -49,6 +49,7 @@ pub(crate) async fn task_with_linger(
                 }
                 let Some(source) = changed else { return; };
                 crate::history::request_for(&ui, &*client, &source);
+                crate::sledserv::catalogue::request(&ui, &*client, &source);
                 continue;
             }
             _ = async {

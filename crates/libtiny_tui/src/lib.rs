@@ -244,6 +244,9 @@ async fn input_handler<S>(
                             browser.action_send_failed(action);
                         }
                     }
+                    Some(TUIRet::CommandCompletion(source)) => {
+                        let _ = snd_ev.try_send(Event::CommandCompletion { source });
+                    }
                     Some(TUIRet::OlderHistory(source)) => {
                         let _ = snd_ev.try_send(Event::OlderHistory { source });
                     }
@@ -268,6 +271,7 @@ macro_rules! delegate {
 
 impl TUI {
     delegate!(draw());
+    delegate!(set_channel_commands(serv: &str, chan: &ChanNameRef, commands: &[libtiny_common::CommandInfo<String>],));
     delegate!(set_command_completions(commands: &'static [libtiny_common::CommandInfo],));
     delegate!(restore_composition(lines: &[String], target: &MsgTarget,));
     delegate!(show_command_feedback(lines: &[String], target: &MsgTarget,));

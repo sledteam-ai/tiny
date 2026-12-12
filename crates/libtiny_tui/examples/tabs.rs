@@ -80,6 +80,10 @@ fn handle_input_ev(ui: &TUI, ev: Event) {
                 }
             }
         }
-        Quit { .. } | Msg { .. } | Lines { .. } | OlderHistory { .. } => {}
+        Quit { .. }
+        | Msg { .. }
+        | Lines { .. }
+        | OlderHistory { .. }
+        | CommandCompletion { .. } => {}
     }
 }

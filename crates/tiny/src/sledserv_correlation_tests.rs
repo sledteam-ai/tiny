@@ -17,11 +17,11 @@ fn packet(id: &str, command: &str) -> String {
 #[test]
 fn same_family_out_of_order_preserves_invocation_origin_and_label() {
     let pending = PendingRequests::default();
-    assert!(pending.record(origin("irc", "#first"), "span add first", A));
-    assert!(pending.record(origin("irc", "#second"), "span add second", B));
+    assert!(pending.record(origin("irc", "#first"), "span list first", A));
+    assert!(pending.record(origin("irc", "#second"), "span list second", B));
     for (id, chan) in [(B, "#second"), (A, "#first")] {
         let reply = pending
-            .consume("irc", NICK, &packet(id, "travel.span.add"))
+            .consume("irc", NICK, &packet(id, "travel.span.list"))
             .unwrap();
         assert_eq!(reply.origin, origin("irc", chan));
         assert!(reply.join_ulid.is_none());
@@ -32,22 +32,22 @@ fn same_family_out_of_order_preserves_invocation_origin_and_label() {
 #[test]
 fn invalid_unmatched_and_duplicate_responses_cannot_consume_another_invocation() {
     let pending = PendingRequests::default();
-    assert!(pending.record(origin("irc", "#first"), "span add first", A));
+    assert!(pending.record(origin("irc", "#first"), "span list first", A));
     assert!(!pending.record_join(origin("irc", "#other"), "channel resolve other", A));
     for message in [
-        packet(B, "travel.span.add"),
-        packet("invalid", "travel.span.add"),
-        packet(&A.to_lowercase(), "travel.span.add"),
-        packet("81J00000000000000000000000", "travel.span.add"),
-        packet(A, "travel.trail.add"),
+        packet(B, "travel.span.list"),
+        packet("invalid", "travel.span.list"),
+        packet(&A.to_lowercase(), "travel.span.list"),
+        packet("81J00000000000000000000000", "travel.span.list"),
+        packet(A, "travel.trail.list"),
         packet(A, "sledserv.command"), // generic success is not a command error
-        r#"{"schema_version":1,"command":"travel.span.add","status":"ok"}"#.into(),
-        r#"{"schema_version":1,"request_id":7,"command":"travel.span.add","status":"ok"}"#.into(),
+        r#"{"schema_version":1,"command":"travel.span.list","status":"ok"}"#.into(),
+        r#"{"schema_version":1,"request_id":7,"command":"travel.span.list","status":"ok"}"#.into(),
         format!(
-            r#"{{"schema_version":1,"request_id":"{A}","request_id":"{A}","command":"travel.span.add","status":"ok"}}"#
+            r#"{{"schema_version":1,"request_id":"{A}","request_id":"{A}","command":"travel.span.list","status":"ok"}}"#
         ),
         format!(
-            r#"{{"schema_version":1,"request_id":"{A}","command":"travel.span.add","status":"error"}}"#
+            r#"{{"schema_version":1,"request_id":"{A}","command":"travel.span.list","status":"error"}}"#
         ),
     ] {
         assert!(
@@ -58,22 +58,22 @@ fn invalid_unmatched_and_duplicate_responses_cannot_consume_another_invocation()
     }
     assert!(
         pending
-            .consume("other", NICK, &packet(A, "travel.span.add"))
+            .consume("other", NICK, &packet(A, "travel.span.list"))
             .is_none()
     );
     assert!(
         pending
-            .consume("irc", "other", &packet(A, "travel.span.add"))
+            .consume("irc", "other", &packet(A, "travel.span.list"))
             .is_none()
     );
     assert!(
         pending
-            .consume("irc", NICK, &packet(A, "travel.span.add"))
+            .consume("irc", NICK, &packet(A, "travel.span.list"))
             .is_some()
     );
     assert!(
         pending
-            .consume("irc", NICK, &packet(A, "travel.span.add"))
+            .consume("irc", NICK, &packet(A, "travel.span.list"))
             .is_none()
     );
 }

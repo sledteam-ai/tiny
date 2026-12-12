@@ -40,18 +40,18 @@ fn completion_tui() -> TUI {
     tui
 }
 
-fn completion_names(tui: &TUI) -> Option<Vec<&'static str>> {
+fn completion_names(tui: &TUI) -> Option<Vec<String>> {
     tui.get_tabs()[1]
         .widget
         .command_completion_matches()
         .map(|commands| commands.into_iter().map(|command| command.name).collect())
 }
 
-fn selected_completion_name(tui: &TUI) -> Option<&'static str> {
+fn selected_completion_name(tui: &TUI) -> Option<String> {
     tui.get_tabs()[1]
         .widget
         .selected_command_completion()
-        .map(|command| command.name)
+        .map(|command| command.name.clone())
 }
 
 #[test]
@@ -66,14 +66,11 @@ fn slash_opens_command_completion_and_ordinary_text_does_not() {
     enter_string(&mut tui, "/");
     assert_eq!(
         completion_names(&tui),
-        Some(vec![
-            "trail",
-            "travel",
-            "task",
-            "span",
-            "shutdown",
-            "expedition"
-        ])
+        Some(
+            ["trail", "travel", "task", "span", "shutdown", "expedition"]
+                .map(str::to_owned)
+                .to_vec()
+        )
     );
 }
 
@@ -83,33 +80,42 @@ fn command_completion_filters_by_prefix_and_backspace_widens_results() {
     enter_string(&mut tui, "/t");
     assert_eq!(
         completion_names(&tui),
-        Some(vec!["trail", "travel", "task"])
+        Some(["trail", "travel", "task"].map(str::to_owned).to_vec())
     );
 
     enter_string(&mut tui, "r");
-    assert_eq!(completion_names(&tui), Some(vec!["trail", "travel"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail", "travel"].map(str::to_owned).to_vec())
+    );
 
     enter_string(&mut tui, "a");
-    assert_eq!(completion_names(&tui), Some(vec!["trail", "travel"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail", "travel"].map(str::to_owned).to_vec())
+    );
 
     enter_string(&mut tui, "i");
-    assert_eq!(completion_names(&tui), Some(vec!["trail"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail"].map(str::to_owned).to_vec())
+    );
 
     tui.handle_input_event(Event::Key(Key::Backspace));
-    assert_eq!(completion_names(&tui), Some(vec!["trail", "travel"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail", "travel"].map(str::to_owned).to_vec())
+    );
     tui.handle_input_event(Event::Key(Key::Backspace));
     tui.handle_input_event(Event::Key(Key::Backspace));
     tui.handle_input_event(Event::Key(Key::Backspace));
     assert_eq!(
         completion_names(&tui),
-        Some(vec![
-            "trail",
-            "travel",
-            "task",
-            "span",
-            "shutdown",
-            "expedition"
-        ])
+        Some(
+            ["trail", "travel", "task", "span", "shutdown", "expedition"]
+                .map(str::to_owned)
+                .to_vec()
+        )
     );
 }
 
@@ -117,7 +123,10 @@ fn command_completion_filters_by_prefix_and_backspace_widens_results() {
 fn command_completion_closes_after_command_name() {
     let mut tui = completion_tui();
     enter_string(&mut tui, "/trail");
-    assert_eq!(completion_names(&tui), Some(vec!["trail"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail"].map(str::to_owned).to_vec())
+    );
     enter_string(&mut tui, " ");
     assert_eq!(completion_names(&tui), None);
 }
@@ -152,16 +161,19 @@ fn command_completion_renders_commands_and_shared_descriptions() {
 fn command_completion_selects_first_match_and_navigates_with_wraparound() {
     let mut tui = completion_tui();
     enter_string(&mut tui, "/");
-    assert_eq!(selected_completion_name(&tui), Some("trail"));
+    assert_eq!(selected_completion_name(&tui), Some("trail".to_owned()));
 
     tui.handle_input_event(Event::Key(Key::Arrow(Arrow::Down)));
-    assert_eq!(selected_completion_name(&tui), Some("travel"));
+    assert_eq!(selected_completion_name(&tui), Some("travel".to_owned()));
     tui.handle_input_event(Event::Key(Key::Arrow(Arrow::Up)));
-    assert_eq!(selected_completion_name(&tui), Some("trail"));
+    assert_eq!(selected_completion_name(&tui), Some("trail".to_owned()));
     tui.handle_input_event(Event::Key(Key::Arrow(Arrow::Up)));
-    assert_eq!(selected_completion_name(&tui), Some("expedition"));
+    assert_eq!(
+        selected_completion_name(&tui),
+        Some("expedition".to_owned())
+    );
     tui.handle_input_event(Event::Key(Key::Arrow(Arrow::Down)));
-    assert_eq!(selected_completion_name(&tui), Some("trail"));
+    assert_eq!(selected_completion_name(&tui), Some("trail".to_owned()));
 }
 
 #[test]
@@ -221,7 +233,7 @@ fn command_completion_tab_accepts_navigated_selection() {
     let mut tui = completion_tui();
     enter_string(&mut tui, "/");
     tui.handle_input_event(Event::Key(Key::Arrow(Arrow::Down)));
-    assert_eq!(selected_completion_name(&tui), Some("travel"));
+    assert_eq!(selected_completion_name(&tui), Some("travel".to_owned()));
 
     assert!(tui.handle_input_event(Event::Key(Key::Tab)).is_none());
     assert_eq!(tui.get_tabs()[1].widget.input_text(), "/travel ");
@@ -232,7 +244,10 @@ fn command_completion_tab_accepts_navigated_selection() {
 fn command_completion_tab_accepts_filtered_selection() {
     let mut tui = completion_tui();
     enter_string(&mut tui, "/ta");
-    assert_eq!(completion_names(&tui), Some(vec!["task"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["task"].map(str::to_owned).to_vec())
+    );
 
     assert!(tui.handle_input_event(Event::Key(Key::Tab)).is_none());
     assert_eq!(tui.get_tabs()[1].widget.input_text(), "/task ");
@@ -280,13 +295,16 @@ fn command_completion_filtering_preserves_or_clamps_selection() {
     let mut tui = completion_tui();
     enter_string(&mut tui, "/");
     tui.handle_input_event(Event::Key(Key::Arrow(Arrow::Down)));
-    assert_eq!(selected_completion_name(&tui), Some("travel"));
+    assert_eq!(selected_completion_name(&tui), Some("travel".to_owned()));
 
     enter_string(&mut tui, "tr");
-    assert_eq!(selected_completion_name(&tui), Some("travel"));
+    assert_eq!(selected_completion_name(&tui), Some("travel".to_owned()));
     enter_string(&mut tui, "ai");
-    assert_eq!(completion_names(&tui), Some(vec!["trail"]));
-    assert_eq!(selected_completion_name(&tui), Some("trail"));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail"].map(str::to_owned).to_vec())
+    );
+    assert_eq!(selected_completion_name(&tui), Some("trail".to_owned()));
 }
 
 #[test]
@@ -317,7 +335,7 @@ fn command_feedback_uses_auxiliary_area_without_entering_message_history() {
     let lines_before = tui.get_tabs()[1].widget.lines_text();
     let height_before = tui.get_tabs()[1].widget.msg_area_height();
     let feedback = vec![
-        "Usage: /expedition add <name>".to_owned(),
+        "Usage: /expedition list".to_owned(),
         "       /expedition list".to_owned(),
     ];
 
@@ -354,7 +372,10 @@ fn typing_dismisses_feedback_and_command_prefix_replaces_it_with_completion() {
     );
     enter_string(&mut tui, "/tr");
     assert_eq!(tui.get_tabs()[1].widget.command_feedback_lines(), None);
-    assert_eq!(completion_names(&tui), Some(vec!["trail", "travel"]));
+    assert_eq!(
+        completion_names(&tui),
+        Some(["trail", "travel"].map(str::to_owned).to_vec())
+    );
 }
 
 #[test]
@@ -691,7 +712,11 @@ fn hidden_mentions_tab_still_receives_messages() {
     let mut tui = single_line_tui(20, 4);
     let target = MsgTarget::Server { serv: "mentions" };
 
-    tui.add_msg("osa1 in x.y.z:#tiny: hello", time::OffsetDateTime::UNIX_EPOCH, &target);
+    tui.add_msg(
+        "osa1 in x.y.z:#tiny: hello",
+        time::OffsetDateTime::UNIX_EPOCH,
+        &target,
+    );
 
     let lines = tui.tab_lines_text(&target).unwrap();
     assert!(lines.iter().any(|line| line.contains("Any mentions")));

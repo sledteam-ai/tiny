@@ -31,8 +31,14 @@ pub use history::{HistoryCursor, HistoryEntry};
 #[path = "participant_presentation.rs"]
 mod participant_presentation;
 
+#[path = "command_presentation.rs"]
+mod command_presentation;
+pub use command_presentation::command_infos;
+use command_presentation::{NOTIFY_CMD, SWITCH_CMD};
+
 #[derive(Debug)]
 pub(crate) enum TUIRet {
+    CommandCompletion(MsgSource),
     /// A command was submitted, either directly, or via a key bound to a command.
     ///
     /// `cmd` won't have an initial '/'.
@@ -61,27 +67,6 @@ pub(crate) enum TUIRet {
 
 const LEFT_ARROW: char = '<';
 const RIGHT_ARROW: char = '>';
-
-const QUIT_CMD: CommandInfo = CommandInfo::new("quit", "`/quit` or `/quit <reason>`", "Quit tiny");
-const CLEAR_CMD: CommandInfo = CommandInfo::new("clear", "`/clear`", "Clears current tab");
-const IGNORE_CMD: CommandInfo =
-    CommandInfo::new("ignore", "`/ignore`", "Ignore join/quit messages");
-const NOTIFY_CMD: CommandInfo = CommandInfo::new(
-    "notify",
-    "`/notify [off|mentions|messages]`",
-    "Set channel notifications",
-);
-const SWITCH_CMD: CommandInfo =
-    CommandInfo::new("switch", "`/switch <tab name>`", "Switches to tab");
-const RELOAD_CMD: CommandInfo = CommandInfo::new("reload", "`/reload`", "Reloads config file");
-
-const TUI_COMMANDS: [CommandInfo; 6] = [
-    QUIT_CMD, CLEAR_CMD, IGNORE_CMD, NOTIFY_CMD, SWITCH_CMD, RELOAD_CMD,
-];
-
-pub fn command_infos() -> &'static [CommandInfo] {
-    &TUI_COMMANDS
-}
 
 // Public for benchmarks
 pub struct TUI {
@@ -115,7 +100,7 @@ pub struct TUI {
     navigation_dialog_visible: bool,
     pub(crate) terrain_browser: Option<crate::terrain_browser::Browser>,
 
-    command_completions: &'static [CommandInfo],
+    command_completions: std::rc::Rc<[CommandInfo<String>]>,
     participant_labels: Option<participant_presentation::ManagedParticipants>,
 }
 
@@ -199,7 +184,7 @@ impl TUI {
             tab_configs: TabConfigs::default(),
             navigation_dialog_visible: false,
             terrain_browser: None,
-            command_completions: &[],
+            command_completions: Default::default(),
             participant_labels: None,
         };
 
@@ -439,14 +424,7 @@ impl TUI {
         );
         self.tabs[idx]
             .widget
-            .set_command_completions(self.command_completions);
-    }
-
-    pub fn set_command_completions(&mut self, commands: &'static [CommandInfo]) {
-        self.command_completions = commands;
-        for tab in &mut self.tabs {
-            tab.widget.set_command_completions(commands);
-        }
+            .set_command_completions(self.command_completions.clone());
     }
 
     fn hide_server_tab(&mut self, serv: &str) {
@@ -625,6 +603,9 @@ impl TUI {
         }
 
         match self.tabs[self.active_idx].widget.keypressed(&key_action) {
+            WidgetRet::KeyHandled if key_action == KeyAction::Input('/') => {
+                Some(TUIRet::CommandCompletion(self.current_tab().clone()))
+            }
             WidgetRet::KeyHandled => self.older_history_input(key_action),
 
             WidgetRet::KeyIgnored => {
@@ -1326,7 +1307,13 @@ impl TUI {
         });
     }
 
-    pub(crate) fn set_topic(&mut self, title: &str, ts: OffsetDateTime, serv: &str, chan: &ChanNameRef) {
+    pub(crate) fn set_topic(
+        &mut self,
+        title: &str,
+        ts: OffsetDateTime,
+        serv: &str,
+        chan: &ChanNameRef,
+    ) {
         let target = MsgTarget::Chan { serv, chan };
         self.apply_to_target(&target, false, &mut |tab: &mut Tab, _| {
             tab.widget.show_topic(title, Timestamp::from(ts));

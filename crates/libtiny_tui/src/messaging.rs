@@ -1,7 +1,5 @@
 use termbox_simple::Termbox;
 
-use std::convert::From;
-
 use time::OffsetDateTime;
 
 use crate::command_activity::{CommandActivity, CommandFeedback};
@@ -36,7 +34,7 @@ pub(crate) struct MessagingUI {
     /// Completion or retry-oriented feedback shown in the command auxiliary region.
     command_activity: Option<CommandActivity>,
 
-    command_infos: &'static [CommandInfo],
+    command_infos: std::rc::Rc<[CommandInfo<String>]>,
 
     exit_dialogue: Option<ExitDialogue>,
 
@@ -118,7 +116,7 @@ impl MessagingUI {
             own_nick: None,
             composer: None,
             command_activity: None,
-            command_infos: &[],
+            command_infos: Default::default(),
             exit_dialogue: None,
             width,
             height,
@@ -392,9 +390,14 @@ impl MessagingUI {
         }
     }
 
-    pub(crate) fn set_command_completions(&mut self, commands: &'static [CommandInfo]) {
+    pub(crate) fn set_command_completions(&mut self, commands: std::rc::Rc<[CommandInfo<String>]>) {
         self.command_infos = commands;
-        self.update_command_completion();
+        if self.composer.is_none()
+            && !matches!(self.command_activity, Some(CommandActivity::Feedback(_)))
+        {
+            self.command_activity = None;
+            self.update_command_completion();
+        }
     }
 
     pub(crate) fn show_command_feedback(&mut self, lines: &[String]) {
@@ -406,15 +409,12 @@ impl MessagingUI {
 
     fn update_command_completion(&mut self) {
         let text = self.input_field.text();
-        let prefix = text
-            .strip_prefix('/')
-            .filter(|prefix| !prefix.chars().any(char::is_whitespace));
-        self.command_activity = match prefix {
+        self.command_activity = match text.strip_prefix('/') {
             Some(prefix) => match self.command_activity.take() {
                 Some(CommandActivity::Completion(mut completion)) => completion
                     .update(prefix)
                     .then_some(CommandActivity::Completion(completion)),
-                _ => CommandCompletion::new(self.command_infos, prefix)
+                _ => CommandCompletion::new(self.command_infos.clone(), prefix)
                     .map(CommandActivity::Completion),
             },
             None => None,
@@ -442,7 +442,7 @@ impl MessagingUI {
     }
 
     #[cfg(test)]
-    pub(crate) fn command_completion_matches(&self) -> Option<Vec<CommandInfo>> {
+    pub(crate) fn command_completion_matches(&self) -> Option<Vec<CommandInfo<String>>> {
         self.command_activity
             .as_ref()
             .and_then(|activity| match activity {
@@ -452,7 +452,7 @@ impl MessagingUI {
     }
 
     #[cfg(test)]
-    pub(crate) fn selected_command_completion(&self) -> Option<CommandInfo> {
+    pub(crate) fn selected_command_completion(&self) -> Option<&CommandInfo<String>> {
         self.command_activity
             .as_ref()
             .and_then(|activity| match activity {

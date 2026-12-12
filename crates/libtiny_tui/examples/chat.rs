@@ -100,6 +100,6 @@ fn handle_input_ev(ui: &TUI, ev: Event, abort: &mut mpsc::Sender<()>) {
         Quit { .. } => {
             abort.try_send(()).unwrap();
         }
-        Msg { .. } | Lines { .. } | OlderHistory { .. } => {}
+        Msg { .. } | Lines { .. } | OlderHistory { .. } | CommandCompletion { .. } => {}
     }
 }

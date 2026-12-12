@@ -5,7 +5,7 @@ mod participants;
 
 use crate::cmd::run_cmd;
 use crate::config;
-use crate::sledserv::{PendingRequests, hike};
+use crate::sledserv::{PendingRequests, catalogue, hike};
 use crate::sledteam_session::SledteamSession;
 use libtiny_client::Client;
 use libtiny_common::{ChanNameRef, MsgSource, MsgTarget, TabStyle};
@@ -48,7 +48,8 @@ macro_rules! delegate_ui {
 pub(crate) struct UI {
     ui: TUI,
     logger: Option<Logger>,
-    sledserv_requests: PendingRequests,
+    pub(crate) sledserv_requests: PendingRequests,
+    pub(crate) catalogues: catalogue::Catalogues,
     pub(crate) camp_arrival: crate::camp_arrival::Arrival,
     pub(crate) joins: crate::joins::JoinIntents,
     intentional_shutdowns: Rc<RefCell<HashSet<String>>>,
@@ -62,6 +63,7 @@ impl UI {
             ui,
             logger,
             sledserv_requests: PendingRequests::default(),
+            catalogues: catalogue::Catalogues::default(),
             camp_arrival: crate::camp_arrival::Arrival::default(),
             joins: crate::joins::JoinIntents::default(),
             intentional_shutdowns: Rc::new(RefCell::new(HashSet::new())),
@@ -132,11 +134,25 @@ impl UI {
         }
     }
     delegate_ui!(focus_chan_tab(serv: &str, chan: &ChanNameRef,));
-    delegate!(close_chan_tab(serv: &str, chan: &ChanNameRef,));
+    pub(crate) fn close_chan_tab(&self, serv: &str, chan: &ChanNameRef) {
+        catalogue::invalidate_channel(self, serv, chan);
+        self.ui.close_chan_tab(serv, chan);
+        if let Some(logger) = &self.logger {
+            logger.close_chan_tab(serv, chan);
+        }
+    }
+
+    delegate_ui!(set_channel_commands(serv: &str, chan: &ChanNameRef, commands: &[libtiny_common::CommandInfo<String>],));
     delegate!(close_user_tab(serv: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));
     delegate!(add_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
-    pub(crate) fn add_mention(&self, msg: &str, ts: OffsetDateTime, target: &MsgTarget, managed_terrain: bool) {
+    pub(crate) fn add_mention(
+        &self,
+        msg: &str,
+        ts: OffsetDateTime,
+        target: &MsgTarget,
+        managed_terrain: bool,
+    ) {
         if managed_terrain {
             self.ui.add_msg(msg, ts, target);
         } else {
@@ -367,12 +383,14 @@ impl UI {
     }
 
     pub(crate) fn clear_sledserv_requests(&self, serv: &str) {
+        catalogue::invalidate_server(self, serv);
         self.abandon_sledserv_requests(serv, false);
         self.ui
             .terrain_browser_disconnected(serv, "Vocal is disconnected.");
     }
 
     pub(crate) fn clear_sledserv_hikes(&self, serv: &str) {
+        catalogue::invalidate_server(self, serv);
         self.abandon_sledserv_requests(serv, true);
     }
 
@@ -390,8 +408,7 @@ impl UI {
     ) -> Option<SledservReply> {
         let Some(response) = self.sledserv_requests.consume(serv, sender, msg) else {
             return (sender.eq_ignore_ascii_case(crate::sledserv::NICK)
-                && (crate::sledserv::is_span_creation_response(msg)
-                    || crate::sledserv::is_browser_or_hike_response(msg)))
+                && crate::sledserv::is_internal_response(msg))
             .then_some(SledservReply::Displayed);
         };
         if let Some(reply) = response.hike {
@@ -399,6 +416,12 @@ impl UI {
         }
         if let Some((request, result)) = response.browser {
             terrain_browser::apply(self, request, result);
+            return Some(SledservReply::Displayed);
+        }
+        if let Some(entries) = response.catalogue {
+            if let Some(entries) = entries {
+                catalogue::store(self, response.origin, entries);
+            }
             return Some(SledservReply::Displayed);
         }
         let join_ulid = response.join_ulid;
@@ -412,10 +435,6 @@ impl UI {
             }
         }
         Some(match join_ulid {
-            Some(ulid) if response.background_join => SledservReply::BackgroundJoin {
-                ulid,
-                label: join_label.expect("created Span label accompanies ULID"),
-            },
             Some(ulid) => SledservReply::Join {
                 ulid,
                 label: join_label.expect("join resolution label accompanies ULID"),
@@ -475,6 +494,14 @@ fn handle_input_ev(
 ) {
     use libtiny_common::Event::*;
     match ev {
+        CommandCompletion { source } => {
+            if let Some(client) = clients
+                .iter()
+                .find(|client| client.get_serv_name() == source.serv_name())
+            {
+                catalogue::request(ui, client, &source);
+            }
+        }
         Terrain { invocation, action } => {
             terrain_browser::act(ui, clients, invocation, action);
         }
@@ -542,7 +569,6 @@ mod tests {
 pub(crate) enum SledservReply {
     Displayed,
     Join { ulid: String, label: String },
-    BackgroundJoin { ulid: String, label: String },
     HikeJoin(hike::Join),
 }
 

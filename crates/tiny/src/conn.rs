@@ -257,6 +257,12 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
 
             if nick == client.get_nick() {
                 crate::joins::own_join(ui, serv, &chan);
+                if let Some(source) = ui
+                    .current_tab()
+                    .filter(|source| source.chan_name() == Some(&*chan))
+                {
+                    crate::sledserv::catalogue::request(ui, client, &source);
+                }
             } else {
                 let nick = wire::drop_nick_prefix(&nick);
                 let ts = Some(clock::now());

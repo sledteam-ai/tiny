@@ -6,19 +6,14 @@ pub(crate) fn apply_reply(
     reply: crate::ui::SledservReply,
 ) {
     use crate::ui::SledservReply;
-    let (ulid, label, background) = match reply {
-        SledservReply::Join { ulid, label } => (ulid, label, false),
-        SledservReply::BackgroundJoin { ulid, label } => (ulid, label, true),
+    let (ulid, label) = match reply {
+        SledservReply::Join { ulid, label } => (ulid, label),
         SledservReply::HikeJoin(join) => return join.apply(ui, client),
         SledservReply::Displayed => return,
     };
     if crate::sledteam_session::is_canonical_ulid(&ulid) {
         ui.set_sledteam_channel_label(serv, &ulid, label);
-        if background {
-            crate::joins::join_background(client, ui, &ulid);
-        } else {
-            crate::cmd::join_canonical(client, ui, serv, &ulid);
-        }
+        crate::cmd::join_canonical(client, ui, serv, &ulid);
     } else {
         ui.show_command_feedback(
             &["SledServ returned an invalid channel ULID.".to_owned()],

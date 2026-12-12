@@ -57,8 +57,8 @@ fn ets(args: CmdArgs) {
 static EXPEDITION_CMD: Cmd = Cmd {
     name: "expedition",
     cmd_fn: expedition,
-    summary: "Sends an expedition command to SledServ",
-    usage: "`/expedition <arguments>`",
+    summary: "List Expeditions",
+    usage: "`/expedition list`",
 };
 
 fn expedition(args: CmdArgs) {
@@ -68,8 +68,8 @@ fn expedition(args: CmdArgs) {
 static SPAN_CMD: Cmd = Cmd {
     name: "span",
     cmd_fn: span,
-    summary: "Sends a span command to SledServ",
-    usage: "`/span <arguments>`",
+    summary: "List Spans",
+    usage: "`/span list [<trail>|<expedition>/<trail>/]`",
 };
 
 fn span(args: CmdArgs) {
@@ -79,8 +79,8 @@ fn span(args: CmdArgs) {
 static TRAIL_CMD: Cmd = Cmd {
     name: "trail",
     cmd_fn: trail,
-    summary: "Sends a trail command to SledServ",
-    usage: "`/trail <arguments>`",
+    summary: "List Trails",
+    usage: "`/trail list [<expedition>]`",
 };
 
 fn trail(args: CmdArgs) {
@@ -159,7 +159,7 @@ pub(crate) fn send_request(
 }
 
 // An address is only a candidate Terrain identity. SledServ determines its kind.
-fn invocation_origin(src: &MsgSource, include_origin: bool) -> Option<&str> {
+pub(crate) fn invocation_origin(src: &MsgSource, include_origin: bool) -> Option<&str> {
     match (src, include_origin) {
         (MsgSource::Chan { chan, .. }, true) => chan
             .display()
@@ -169,7 +169,7 @@ fn invocation_origin(src: &MsgSource, include_origin: bool) -> Option<&str> {
     }
 }
 
-fn encode_request(command: &str, request_id: &str, origin: Option<&str>) -> String {
+pub(crate) fn encode_request(command: &str, request_id: &str, origin: Option<&str>) -> String {
     serde_json::json!({"schema_version":1,"request_id":request_id,"command":command,"origin":origin})
         .to_string()
 }
@@ -237,7 +237,7 @@ mod tests {
                 serv: "irc".into(),
                 chan: ChanName::new(channel.into()),
             };
-            let command = "trail add a \"quoted\" name {with braces}";
+            let command = "trail hike a \"quoted\" name {with braces}";
             let value: serde_json::Value = serde_json::from_str(&encode_request(
                 command,
                 "01J00000000000000000000000",

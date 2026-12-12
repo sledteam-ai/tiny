@@ -236,6 +236,7 @@ pub(crate) fn access_canonical(
 
 /// Explicit opt-in for callers that already have a canonical channel ULID.
 /// Structured committed-creation replies use this without changing focus.
+#[cfg(test)]
 pub(crate) fn join_background(client: &dyn Client, ui: &UI, ulid: &str) {
     if client.is_nick_accepted() {
         join(
@@ -321,6 +322,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
             ui.cancel_history(serv);
         }
         Event::Connected => {
+            crate::sledserv::catalogue::invalidate_server(ui, serv);
             ui.joins.reset(serv, false);
         }
         // This event also reports retry progress. Only the exhausted-retries message is final.
@@ -371,6 +373,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                 }
                 ui.joins.cancel(serv, chan);
                 ui.cancel_channel_history(serv, chan);
+                crate::sledserv::catalogue::invalidate_channel(ui, serv, chan);
             }
             Cmd::PART { chan, .. }
                 if matches!(&msg.pfx,
@@ -382,8 +385,10 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                 }
                 ui.joins.cancel(serv, chan);
                 ui.cancel_channel_history(serv, chan);
+                crate::sledserv::catalogue::invalidate_channel(ui, serv, chan);
             }
             Cmd::ERROR { .. } => {
+                crate::sledserv::catalogue::invalidate_server(ui, serv);
                 ui.joins.end_connection(serv);
                 ui.cancel_history(serv);
             }

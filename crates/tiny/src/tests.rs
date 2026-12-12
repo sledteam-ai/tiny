@@ -544,7 +544,7 @@ fn incomplete_expedition_shows_usage_as_command_feedback() {
                     }),
                     cmd: Cmd::PRIVMSG {
                         target: MsgTarget::User("osa1".to_owned()),
-                        msg: r#"{"schema_version":1,"request_id":"01J00000000000000000000000","command":"travel.expedition","status":"error","error":{"code":"invalid_command_syntax","message":"Invalid command syntax.","usage":["expedition add <name> --project-root <absolute-project-root>","expedition list"]}}"#.to_owned(),
+                        msg: r#"{"schema_version":1,"request_id":"01J00000000000000000000000","command":"travel.expedition","status":"error","error":{"code":"invalid_command_syntax","message":"Invalid command syntax.","usage":["expedition list"]}}"#.to_owned(),
                         is_notice: false,
                         ctcp: None,
                     },
@@ -560,7 +560,7 @@ fn incomplete_expedition_shows_usage_as_command_feedback() {
                 DEFAULT_TUI_WIDTH,
                 HEIGHT,
             );
-            assert!(output.contains("Usage: /expedition add"), "{output:?}");
+            assert!(output.contains("Usage: /expedition list"), "{output:?}");
             assert!(output.contains("/expedition list"), "{output:?}");
             assert!(!output.contains("Invalid command syntax"), "{output:?}");
         },

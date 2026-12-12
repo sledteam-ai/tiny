@@ -179,10 +179,20 @@ impl Fixture {
     }
 
     pub(crate) async fn until(&mut self, predicate: impl Fn(&str) -> bool) -> String {
+        self.read_until(predicate, false).await
+    }
+
+    pub(crate) async fn read_until(
+        &mut self,
+        predicate: impl Fn(&str) -> bool,
+        include_catalogue: bool,
+    ) -> String {
         timeout(WAIT, async {
             loop {
                 let line = self.read.next_line().await.unwrap().unwrap();
-                if predicate(&line) {
+                if (include_catalogue || !line.contains(r#""command":"context commands""#))
+                    && predicate(&line)
+                {
                     return line;
                 }
             }

@@ -13,6 +13,9 @@ use yaml_serde::Value;
 #[path = "sledserv_hike.rs"]
 pub(crate) mod hike;
 
+#[path = "sledserv_catalogue.rs"]
+pub(crate) mod catalogue;
+
 pub(crate) const NICK: &str = "SledServ";
 
 #[derive(Clone, Default)]
@@ -32,7 +35,7 @@ enum Continuation {
     Browser(BrowserRequest),
     Display,
     JoinChannel,
-    SpanCreated,
+    Catalogue,
     Hike(hike::Kind, Option<u64>),
 }
 
@@ -42,7 +45,7 @@ pub(crate) struct LocalResponse {
     pub(crate) is_feedback: bool,
     pub(crate) join_ulid: Option<String>,
     pub(crate) join_label: Option<String>,
-    pub(crate) background_join: bool,
+    pub(crate) catalogue: Option<Option<Vec<libtiny_common::CommandInfo<String>>>>,
     pub(crate) hike: Option<hike::Reply>,
     pub(crate) browser: Option<(BrowserRequest, Result<Option<Value>, String>)>,
 }
@@ -74,13 +77,7 @@ struct ResponseError {
 
 impl PendingRequests {
     pub(crate) fn record(&self, origin: MsgSource, command: &str, request_id: &str) -> bool {
-        let mut words = command.trim_start_matches('/').split_whitespace();
-        let continuation = if words.next() == Some("span") && words.next() == Some("add") {
-            Continuation::SpanCreated
-        } else {
-            Continuation::Display
-        };
-        self.record_with_continuation(origin, command, request_id, continuation)
+        self.record_with_continuation(origin, command, request_id, Continuation::Display)
     }
 
     pub(crate) fn record_hike(
@@ -156,9 +153,7 @@ impl PendingRequests {
             _ if let Continuation::Hike(kind, _) = continuation => {
                 kind.response_command().to_owned()
             }
-            "span" if matches!(continuation, Continuation::SpanCreated) => {
-                "travel.span.add".to_owned()
-            }
+            _ if matches!(continuation, Continuation::Catalogue) => catalogue::RESPONSE.to_owned(),
             "shutdown" => "runtime.shutdown".to_owned(),
             "channel" => "channel.resolve".to_owned(),
             _ => format!("travel.{command_name}"),
@@ -210,9 +205,7 @@ impl PendingRequests {
                 && (response.command == request.response_command_prefix
                     || (!matches!(
                         request.continuation,
-                        Continuation::SpanCreated
-                            | Continuation::Browser(_)
-                            | Continuation::Hike(..)
+                        Continuation::Catalogue | Continuation::Browser(_) | Continuation::Hike(..)
                     ) && response
                         .command
                         .strip_prefix(&request.response_command_prefix)
@@ -231,7 +224,7 @@ impl PendingRequests {
                 is_feedback: false,
                 join_ulid: None,
                 join_label: None,
-                background_join: false,
+                catalogue: None,
                 hike: Some(reply),
                 browser: None,
             });
@@ -247,9 +240,25 @@ impl PendingRequests {
                 is_feedback: false,
                 join_ulid: None,
                 join_label: None,
-                background_join: false,
+                catalogue: None,
                 hike: None,
                 browser: Some((browser, result)),
+            });
+        }
+        if matches!(request.continuation, Continuation::Catalogue) {
+            let entries = match response.outcome {
+                Outcome::Ok { data: Some(data) } => catalogue::decode(data),
+                _ => None,
+            };
+            return Some(LocalResponse {
+                origin: request.origin,
+                lines: Vec::new(),
+                is_feedback: false,
+                join_ulid: None,
+                join_label: None,
+                catalogue: Some(entries),
+                hike: None,
+                browser: None,
             });
         }
         let is_feedback = matches!(&response.outcome, Outcome::Error { .. });
@@ -258,39 +267,11 @@ impl PendingRequests {
             ulid: String,
             label: String,
         }
-        let background_join = matches!(request.continuation, Continuation::SpanCreated);
         let join_resolution = match (&request.continuation, &response.outcome) {
             (Continuation::JoinChannel, Outcome::Ok { data: Some(data) }) => {
                 yaml_serde::from_value::<ResolvedChannel>(data.clone())
                     .ok()
                     .filter(|resolved| crate::sledteam_session::is_canonical_ulid(&resolved.ulid))
-            }
-            (Continuation::SpanCreated, Outcome::Ok { data: Some(data) }) => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "snake_case")]
-                enum Committed {
-                    Completed,
-                    Degraded,
-                }
-                #[derive(Deserialize)]
-                struct CreatedSpan {
-                    ulid: String,
-                    label: String,
-                    outcome: Committed,
-                }
-                yaml_serde::from_value::<CreatedSpan>(data.clone())
-                    .ok()
-                    .filter(|span| {
-                        crate::sledteam_session::is_canonical_ulid(&span.ulid)
-                            && !span.label.trim().is_empty()
-                    })
-                    .map(|span| {
-                        let _ = span.outcome;
-                        ResolvedChannel {
-                            ulid: span.ulid,
-                            label: span.label,
-                        }
-                    })
             }
             _ => None,
         };
@@ -313,7 +294,7 @@ impl PendingRequests {
                     && join_ulid.is_none()),
             join_ulid,
             join_label,
-            background_join,
+            catalogue: None,
             hike: None,
             browser: None,
         })
@@ -339,6 +320,7 @@ impl PendingRequests {
         self.inner
             .borrow()
             .iter()
+            .filter(|request| !matches!(request.continuation, Continuation::Catalogue))
             .map(|request| request.origin.clone())
             .collect()
     }
@@ -548,21 +530,16 @@ fn scalar(value: &Value) -> String {
     }
 }
 
-/// Late identified Span-creation replies must not create private-message tabs.
-pub(crate) fn is_span_creation_response(msg: &str) -> bool {
-    serde_json::from_str::<Response>(msg).is_ok_and(|response| {
-        response.schema_version == 1
-            && response.command == "travel.span.add"
-            && response.request_id.as_deref().is_some_and(valid_request_id)
-    })
-}
-
-pub(crate) fn is_browser_or_hike_response(msg: &str) -> bool {
+pub(crate) fn is_internal_response(msg: &str) -> bool {
     serde_json::from_str::<Response>(msg).is_ok_and(|response| {
         response.schema_version == 1
             && matches!(
                 response.command.as_str(),
-                INVENTORY_COMMAND | SUBTREE_COMMAND | "travel.trail.hike" | "travel.span.hike"
+                INVENTORY_COMMAND
+                    | SUBTREE_COMMAND
+                    | catalogue::RESPONSE
+                    | "travel.trail.hike"
+                    | "travel.span.hike"
             )
             && response.request_id.as_deref().is_some_and(valid_request_id)
     })

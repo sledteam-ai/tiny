@@ -5,10 +5,10 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
     use libtiny_common::ChanName;
     use libtiny_tui::TUI;
     use libtiny_tui::test_utils::buffer_str;
+    use term_input::{Event, Key};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
     use tokio::runtime::Builder;
-    use term_input::{Event, Key};
 
     use crate::test_input::TestInput;
 
@@ -108,7 +108,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         ui.draw();
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("Usage: /shutdown"));
 
-        run_cmd(&format!("trail add {}", "x".repeat(600)), source.clone(), &defaults, &ui, &mut clients);
+        run_cmd(&format!("trail list {}", "x".repeat(600)), source.clone(), &defaults, &ui, &mut clients);
         assert!(ui.pending_sledserv_origins().is_empty());
         run_cmd("hint", source.clone(), &defaults, &ui, &mut clients);
         run_cmd("ets", source.clone(), &defaults, &ui, &mut clients);
@@ -143,42 +143,42 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         input.press(Key::Char('\r')).await;
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("No such nick"));
         run_cmd(
-            "expedition add Find Magnetic North --project-root /tmp/fmn",
+            "expedition list",
             source.clone(),
             &defaults,
             &ui,
             &mut clients,
         );
         run_cmd(
-            "msg SledServ expedition add Find Magnetic North --project-root /tmp/fmn",
+            "msg SledServ expedition list",
             source.clone(),
             &defaults,
             &ui,
             &mut clients,
         );
         run_cmd(
-            "trail add buy supplies",
+            "trail list buy supplies",
             source.clone(),
             &defaults,
             &ui,
             &mut clients,
         );
         run_cmd(
-            "msg SledServ trail add buy supplies",
+            "msg SledServ trail list buy supplies",
             source.clone(),
             &defaults,
             &ui,
             &mut clients,
         );
         run_cmd(
-            "span add write schema",
+            "span list write schema",
             source.clone(),
             &defaults,
             &ui,
             &mut clients,
         );
         run_cmd(
-            "msg SledServ span add write schema",
+            "msg SledServ span list write schema",
             source.clone(),
             &defaults,
             &ui,
@@ -225,14 +225,14 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"hint","origin":"01J00000000000000000000000"})),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"terrain browse","origin":null})).to_owned(),
                 "PRIVMSG SledServ :ets".to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition add Find Magnetic North --project-root /tmp/fmn","origin":"01J00000000000000000000000"}))
+                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition list","origin":"01J00000000000000000000000"}))
                     .to_owned(),
-                "PRIVMSG SledServ :expedition add Find Magnetic North --project-root /tmp/fmn"
+                "PRIVMSG SledServ :expedition list"
                     .to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"trail add buy supplies","origin":"01J00000000000000000000000"})).to_owned(),
-                "PRIVMSG SledServ :trail add buy supplies".to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"span add write schema","origin":"01J00000000000000000000000"})).to_owned(),
-                "PRIVMSG SledServ :span add write schema".to_owned(),
+                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"trail list buy supplies","origin":"01J00000000000000000000000"})).to_owned(),
+                "PRIVMSG SledServ :trail list buy supplies".to_owned(),
+                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"span list write schema","origin":"01J00000000000000000000000"})).to_owned(),
+                "PRIVMSG SledServ :span list write schema".to_owned(),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"shutdown","origin":"01J00000000000000000000000"})).to_owned(),
                 "PRIVMSG SledServ :shutdown".to_owned(),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"channel resolve wheel","origin":null})),

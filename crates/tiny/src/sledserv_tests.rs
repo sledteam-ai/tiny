@@ -94,29 +94,20 @@ fn syntax_errors_render_usage_without_protocol_details() {
         (
             "trail",
             "travel.trail",
-            r#"["trail add <name>","trail list [<expedition>]"]"#,
-            vec![
-                "Usage: /trail add <name>",
-                "       /trail list [<expedition>]",
-            ],
+            r#"["trail list [<expedition>]"]"#,
+            vec!["Usage: /trail list [<expedition>]"],
         ),
         (
             "expedition",
             "travel.expedition",
-            r#"["expedition add <name> --project-root <absolute-project-root>","expedition list"]"#,
-            vec![
-                "Usage: /expedition add <name> --project-root <absolute-project-root>",
-                "       /expedition list",
-            ],
+            r#"["expedition list"]"#,
+            vec!["Usage: /expedition list"],
         ),
         (
             "span",
             "travel.span",
-            r#"["span add <name>","span list [<trail>|<expedition>/<trail>/]"]"#,
-            vec![
-                "Usage: /span add <name>",
-                "       /span list [<trail>|<expedition>/<trail>/]",
-            ],
+            r#"["span list [<trail>|<expedition>/<trail>/]"]"#,
+            vec!["Usage: /span list [<trail>|<expedition>/<trail>/]"],
         ),
         (
             "shutdown foo",
@@ -178,27 +169,6 @@ fn unknown_and_domain_errors_keep_their_readable_messages() {
         assert_eq!(response.lines, [message]);
         assert!(response.is_feedback, "{request}");
     }
-}
-
-#[test]
-fn successful_state_change_remains_transcript_output() {
-    let pending = PendingRequests::default();
-    pending.record(
-        channel("irc", "#commands"),
-        "trail add supplies",
-        "01J00000000000000000000000",
-    );
-
-    let response = pending
-            .consume(
-                "irc",
-                NICK,
-                r#"{"schema_version":1,"request_id":"01J00000000000000000000000","command":"travel.trail.add","status":"ok","data":null}"#,
-            )
-            .unwrap();
-
-    assert_eq!(response.lines, ["Sledteam travel.trail.add: ok"]);
-    assert!(!response.is_feedback);
 }
 
 #[test]
@@ -308,10 +278,10 @@ fn span_tree_omits_expedition_and_active_styling() {
 fn unsupported_success_response_keeps_structured_fallback() {
     assert_eq!(
         format_response(
-            ok_response("travel.expedition.add", r#"{"name":"Moonshot"}"#),
-            "expedition add Moonshot"
+            ok_response("travel.expedition.list", r#"{"name":"Moonshot"}"#),
+            "expedition list"
         ),
-        ["Sledteam travel.expedition.add:", "name: Moonshot"]
+        ["Sledteam travel.expedition.list:", "name: Moonshot"]
     );
 }
 

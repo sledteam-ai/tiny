@@ -1,4 +1,5 @@
 use libtiny_common::CommandInfo;
+use std::rc::Rc;
 use termbox_simple::{TB_BOLD, Termbox};
 
 use crate::config::Colors;
@@ -6,13 +7,13 @@ use crate::termbox;
 
 /// Filtering and presentation state for the command completion auxiliary pane.
 pub(crate) struct CommandCompletion {
-    commands: &'static [CommandInfo],
+    commands: Rc<[CommandInfo<String>]>,
     matching: Vec<usize>,
     selected: usize,
 }
 
 impl CommandCompletion {
-    pub(crate) fn new(commands: &'static [CommandInfo], prefix: &str) -> Option<Self> {
+    pub(crate) fn new(commands: Rc<[CommandInfo<String>]>, prefix: &str) -> Option<Self> {
         let matching = commands
             .iter()
             .enumerate()
@@ -56,8 +57,8 @@ impl CommandCompletion {
         self.selected = (self.selected + 1) % self.matching.len();
     }
 
-    pub(crate) fn selected_command(&self) -> CommandInfo {
-        self.commands[self.matching[self.selected]]
+    pub(crate) fn selected_command(&self) -> &CommandInfo<String> {
+        &self.commands[self.matching[self.selected]]
     }
 
     pub(crate) fn height(&self, parent_height: i32) -> i32 {
@@ -65,15 +66,15 @@ impl CommandCompletion {
     }
 
     #[cfg(test)]
-    pub(crate) fn matches(&self) -> Vec<CommandInfo> {
+    pub(crate) fn matches(&self) -> Vec<CommandInfo<String>> {
         self.matching
             .iter()
-            .map(|idx| self.commands[*idx])
+            .map(|idx| self.commands[*idx].clone())
             .collect()
     }
 
     #[cfg(test)]
-    pub(crate) fn selected(&self) -> CommandInfo {
+    pub(crate) fn selected(&self) -> &CommandInfo<String> {
         self.selected_command()
     }
 
@@ -112,7 +113,7 @@ impl CommandCompletion {
             .take(visible_rows)
             .enumerate()
         {
-            let command = self.commands[*idx];
+            let command = &self.commands[*idx];
             let label = format!("/{:<command_width$} ", command.name);
             let selected = match_idx == self.selected;
             let mut command_style = colors.user_msg;

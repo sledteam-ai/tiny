@@ -8,10 +8,10 @@ use std::ops::Deref;
 
 /// User-facing metadata for a slash command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CommandInfo {
-    pub name: &'static str,
-    pub usage: &'static str,
-    pub summary: &'static str,
+pub struct CommandInfo<T = &'static str> {
+    pub name: T,
+    pub usage: T,
+    pub summary: T,
 }
 
 impl CommandInfo {
@@ -209,7 +209,7 @@ impl MsgTarget<'_> {
 }
 
 /// Source of a message from the user.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MsgSource {
     /// Message sent in a server tab.
     Serv { serv: String },
@@ -269,6 +269,9 @@ pub enum TerrainAction {
 /// UI events.
 #[derive(Debug)]
 pub enum Event {
+    CommandCompletion {
+        source: MsgSource,
+    },
     Terrain {
         invocation: String,
         action: TerrainAction,
