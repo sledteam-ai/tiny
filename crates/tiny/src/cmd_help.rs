@@ -40,9 +40,6 @@ pub(super) fn print_sledteam_help(args: CmdArgs) {
     heading(ui, "Terrain");
     entry(ui, command("ets"));
     entry(ui, command("hint"));
-    entry(ui, command("expedition list"));
-    entry(ui, command("trail list"));
-    entry(ui, command("span list"));
     for info in ui.catalogues.entries(&src) {
         entry(ui, info);
     }

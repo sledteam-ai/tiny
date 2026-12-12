@@ -351,7 +351,7 @@ fn sledserv_correlates_to_origin_and_ignores_the_previous_address() {
         let old_nick = fixture.nick();
         fixture.join(A).await;
         wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(A))).await;
-        command(&fixture, "/trail list").await;
+        command(&fixture, "/hint").await;
         let old_request = fixture.until(|_| true).await;
         let request_prefix = format!("@+sledteam/origin={} PRIVMSG SledServ :", &A[1..]);
         assert!(old_request.starts_with(&request_prefix));
@@ -367,13 +367,7 @@ fn sledserv_correlates_to_origin_and_ignores_the_previous_address() {
         fixture.join(B).await;
         wait_for(|| fixture.ui.joins.is_joined(SERV, ChanNameRef::new(B))).await;
         fixture.ui.focus_chan_tab(SERV, ChanNameRef::new(B));
-        crate::cmd::sledteam::send_request(
-            &fixture.ui,
-            &fixture.client,
-            invocation,
-            "trail list",
-            false,
-        );
+        crate::cmd::sledteam::send_request(&fixture.ui, &fixture.client, invocation, "hint", false);
         let line = fixture.until(|_| true).await;
         assert!(line.len() + 2 <= 512);
         let request: Value =
@@ -383,7 +377,7 @@ fn sledserv_correlates_to_origin_and_ignores_the_previous_address() {
         let packet = |text| {
             json!({
                 "schema_version": 1, "request_id": request["request_id"],
-                "command": "travel.trail.list", "status": "ok", "data": {"message": text}
+                "command": "travel.hint", "status": "ok", "data": {"text": text}
             })
         };
         fixture

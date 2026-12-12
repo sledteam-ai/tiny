@@ -335,8 +335,8 @@ fn command_feedback_uses_auxiliary_area_without_entering_message_history() {
     let lines_before = tui.get_tabs()[1].widget.lines_text();
     let height_before = tui.get_tabs()[1].widget.msg_area_height();
     let feedback = vec![
-        "Usage: /expedition list".to_owned(),
-        "       /expedition list".to_owned(),
+        "Usage: /trail hike <name>".to_owned(),
+        "       /span hike <name>".to_owned(),
     ];
 
     tui.show_command_feedback(&feedback, &MsgTarget::CurrentTab);
@@ -348,14 +348,14 @@ fn command_feedback_uses_auxiliary_area_without_entering_message_history() {
         tui.get_tabs()[1].widget.command_feedback_lines(),
         Some(feedback)
     );
-    assert!(buffer_str(&tui.get_front_buffer(), 60, 14).contains("Usage: /expedition"));
+    assert!(buffer_str(&tui.get_front_buffer(), 60, 14).contains("Usage: /trail hike"));
 }
 
 #[test]
 fn typing_dismisses_feedback_and_command_prefix_replaces_it_with_completion() {
     let mut tui = completion_tui();
     tui.show_command_feedback(
-        &["Usage: /expedition <arguments>".to_owned()],
+        &["Usage: /trail hike <arguments>".to_owned()],
         &MsgTarget::CurrentTab,
     );
 
@@ -367,7 +367,7 @@ fn typing_dismisses_feedback_and_command_prefix_replaces_it_with_completion() {
         tui.handle_input_event(Event::Key(Key::Backspace));
     }
     tui.show_command_feedback(
-        &["Usage: /expedition <arguments>".to_owned()],
+        &["Usage: /trail hike <arguments>".to_owned()],
         &MsgTarget::CurrentTab,
     );
     enter_string(&mut tui, "/tr");
@@ -385,7 +385,7 @@ fn composer_is_isolated_from_command_feedback() {
     assert_eq!(tui.get_tabs()[1].widget.input_focus(), "composer");
 
     tui.show_command_feedback(
-        &["Usage: /expedition <arguments>".to_owned()],
+        &["Usage: /trail hike <arguments>".to_owned()],
         &MsgTarget::CurrentTab,
     );
     assert_eq!(tui.get_tabs()[1].widget.command_feedback_lines(), None);

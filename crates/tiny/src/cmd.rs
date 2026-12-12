@@ -38,7 +38,16 @@ pub(crate) fn run_cmd(
         }
 
         None => {
-            ui.show_command_feedback(&[unknown_command_message(cmd)], &MsgTarget::CurrentTab);
+            let dispatched = sledteam::dispatch_terrain_subcommand(CmdArgs {
+                args: cmd,
+                defaults,
+                ui,
+                clients,
+                src,
+            });
+            if !dispatched {
+                ui.show_command_feedback(&[unknown_command_message(cmd)], &MsgTarget::CurrentTab);
+            }
         }
     }
 }
@@ -512,18 +521,6 @@ fn test_parse_cmd() {
     assert_eq!(cmd.name, "??");
     assert_eq!(args, "");
 
-    let ParsedCmd { cmd, args } = parse_cmd("expedition list").unwrap();
-    assert_eq!(cmd.name, "expedition");
-    assert_eq!(args, "list");
-
-    let ParsedCmd { cmd, args } = parse_cmd("trail list buy supplies").unwrap();
-    assert_eq!(cmd.name, "trail");
-    assert_eq!(args, "list buy supplies");
-
-    let ParsedCmd { cmd, args } = parse_cmd("span list write schema").unwrap();
-    assert_eq!(cmd.name, "span");
-    assert_eq!(args, "list write schema");
-
     let ParsedCmd { cmd, args } = parse_cmd("shutdown").unwrap();
     assert_eq!(cmd.name, "shutdown");
     assert_eq!(args, "");
@@ -566,16 +563,7 @@ fn test_command_metadata() {
         );
     }
 
-    for name in [
-        "?",
-        "??",
-        "help",
-        "ets",
-        "expedition",
-        "trail",
-        "span",
-        "shutdown",
-    ] {
+    for name in ["?", "??", "help", "ets", "hint", "shutdown"] {
         assert!(names.contains(name), "missing command metadata: {name}");
     }
 
@@ -666,9 +654,6 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
                 "hint",
                 "help",
                 "ets",
-                "expedition list",
-                "trail list",
-                "span list",
                 "clear",
                 "switch",
                 "close",
@@ -685,9 +670,6 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
             "Terrain",
             "/ets                              - Browse Expeditions, Trails and Spans",
             "/hint                             - Explain this channel’s purpose",
-            "/expedition list                  - List Expeditions",
-            "/trail list [<expedition>]        - List Trails",
-            "/span list [<trail>|<expedition>/<trail>/] - List Spans",
             "Session",
             "/clear                            - Clear screen above cursor",
             "/switch <tab>                     - Switch to another named tab",

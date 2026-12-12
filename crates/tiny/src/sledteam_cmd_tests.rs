@@ -38,7 +38,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
                             .unwrap();
                     }
                     privmsgs.push(line);
-                    if privmsgs.len() == 12 {
+                    if privmsgs.len() == 7 {
                         break;
                     }
                 }
@@ -108,8 +108,18 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         ui.draw();
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("Usage: /shutdown"));
 
-        run_cmd(&format!("trail list {}", "x".repeat(600)), source.clone(), &defaults, &ui, &mut clients);
+        sledteam::send_request(
+            &ui,
+            &clients[0],
+            source.clone(),
+            &format!("channel resolve {}", "x".repeat(600)),
+            true,
+        );
         assert!(ui.pending_sledserv_origins().is_empty());
+        for removed in ["expedition list", "trail list Camp", "span list Camp/Trail/"] {
+            run_cmd(removed, source.clone(), &defaults, &ui, &mut clients);
+            assert!(ui.pending_sledserv_origins().is_empty(), "{removed}");
+        }
         run_cmd("hint", source.clone(), &defaults, &ui, &mut clients);
         run_cmd("ets", source.clone(), &defaults, &ui, &mut clients);
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("Loading Terrain"));
@@ -143,42 +153,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         input.press(Key::Char('\r')).await;
         assert!(buffer_str(&tui.get_front_buffer(), 40, TUI_HEIGHT).contains("No such nick"));
         run_cmd(
-            "expedition list",
-            source.clone(),
-            &defaults,
-            &ui,
-            &mut clients,
-        );
-        run_cmd(
-            "msg SledServ expedition list",
-            source.clone(),
-            &defaults,
-            &ui,
-            &mut clients,
-        );
-        run_cmd(
-            "trail list buy supplies",
-            source.clone(),
-            &defaults,
-            &ui,
-            &mut clients,
-        );
-        run_cmd(
-            "msg SledServ trail list buy supplies",
-            source.clone(),
-            &defaults,
-            &ui,
-            &mut clients,
-        );
-        run_cmd(
-            "span list write schema",
-            source.clone(),
-            &defaults,
-            &ui,
-            &mut clients,
-        );
-        run_cmd(
-            "msg SledServ span list write schema",
+            "expedition subtree 01J00000000000000000000000",
             source.clone(),
             &defaults,
             &ui,
@@ -196,15 +171,7 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         run_cmd("join wheel", source.clone(), &defaults, &ui, &mut clients);
         assert_eq!(
             ui.pending_sledserv_origins(),
-            [
-                source.clone(),
-                source.clone(),
-                source.clone(),
-                source.clone(),
-                source.clone(),
-                source.clone(),
-                source
-            ]
+            [source.clone(), source.clone(), source.clone(), source.clone(), source]
         );
 
         let mut ids = std::collections::HashSet::new();
@@ -218,21 +185,14 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
             assert!(ids.insert(id.to_owned()));
             format!("PRIVMSG SledServ :{envelope}")
         }).collect();
-        assert_eq!(ids.len(), 7);
+        assert_eq!(ids.len(), 5);
         assert_eq!(
             messages,
             vec![
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"hint","origin":"01J00000000000000000000000"})),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"terrain browse","origin":null})).to_owned(),
                 "PRIVMSG SledServ :ets".to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition list","origin":"01J00000000000000000000000"}))
-                    .to_owned(),
-                "PRIVMSG SledServ :expedition list"
-                    .to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"trail list buy supplies","origin":"01J00000000000000000000000"})).to_owned(),
-                "PRIVMSG SledServ :trail list buy supplies".to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"span list write schema","origin":"01J00000000000000000000000"})).to_owned(),
-                "PRIVMSG SledServ :span list write schema".to_owned(),
+                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition subtree 01J00000000000000000000000","origin":"01J00000000000000000000000"})),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"shutdown","origin":"01J00000000000000000000000"})).to_owned(),
                 "PRIVMSG SledServ :shutdown".to_owned(),
                 format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"channel resolve wheel","origin":null})),

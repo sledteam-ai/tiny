@@ -104,7 +104,7 @@ pub(super) fn interpret(
     match response.outcome {
         Outcome::Error { ref error } => {
             show_position(error.position.as_ref(), &mut lines);
-            lines.extend(super::format_response(response, ""));
+            lines.extend(super::format_response(response));
         }
         Outcome::Ok { data } => {
             let position_field = data.as_ref().and_then(|data| data.get("position"));

@@ -3,17 +3,28 @@
 use super::{Cmd, CmdArgs, find_client};
 use libtiny_common::{MsgSource, MsgTarget};
 
-static COMMANDS: [&Cmd; 6] = [
-    &ETS_CMD,
-    &HINT_CMD,
-    &EXPEDITION_CMD,
-    &SPAN_CMD,
-    &TRAIL_CMD,
-    &SHUTDOWN_CMD,
-];
+static COMMANDS: [&Cmd; 3] = [&ETS_CMD, &HINT_CMD, &SHUTDOWN_CMD];
 
 pub(super) fn commands() -> impl Iterator<Item = &'static Cmd> {
     COMMANDS.into_iter()
+}
+
+pub(super) fn dispatch_terrain_subcommand(args: CmdArgs) -> bool {
+    // Hike help and completion come from the contextual SledServ catalogue.
+    let command = args.args.trim_start();
+    let Some((noun, rest)) = command.split_once(char::is_whitespace) else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let verb = rest.split_whitespace().next();
+    if !matches!(
+        (noun, verb),
+        ("trail" | "span", Some("hike")) | ("expedition", Some("subtree"))
+    ) {
+        return false;
+    }
+    send_sledserv(CmdArgs { args: rest, ..args }, noun);
+    true
 }
 
 static HINT_CMD: Cmd = Cmd {
@@ -52,39 +63,6 @@ fn ets(args: CmdArgs) {
         client.map(|client| &*client as &dyn crate::conn::Client),
         args.src,
     );
-}
-
-static EXPEDITION_CMD: Cmd = Cmd {
-    name: "expedition",
-    cmd_fn: expedition,
-    summary: "List Expeditions",
-    usage: "`/expedition list`",
-};
-
-fn expedition(args: CmdArgs) {
-    send_sledserv(args, "expedition");
-}
-
-static SPAN_CMD: Cmd = Cmd {
-    name: "span",
-    cmd_fn: span,
-    summary: "List Spans",
-    usage: "`/span list [<trail>|<expedition>/<trail>/]`",
-};
-
-fn span(args: CmdArgs) {
-    send_sledserv(args, "span");
-}
-
-static TRAIL_CMD: Cmd = Cmd {
-    name: "trail",
-    cmd_fn: trail,
-    summary: "List Trails",
-    usage: "`/trail list [<expedition>]`",
-};
-
-fn trail(args: CmdArgs) {
-    send_sledserv(args, "trail");
 }
 
 static SHUTDOWN_CMD: Cmd = Cmd {

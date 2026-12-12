@@ -27,7 +27,6 @@ struct PendingRequest {
     request_id: String,
     origin: MsgSource,
     response_command_prefix: String,
-    command_label: String,
     continuation: Continuation,
 }
 
@@ -162,7 +161,6 @@ impl PendingRequests {
             request_id: request_id.to_owned(),
             origin,
             response_command_prefix,
-            command_label: command_label.to_owned(),
             continuation,
         });
         true
@@ -284,7 +282,7 @@ impl PendingRequests {
             (Continuation::JoinChannel, Outcome::Ok { .. }, None) => {
                 vec!["SledServ returned an invalid channel resolution.".to_owned()]
             }
-            _ => format_response(response, &request.command_label),
+            _ => format_response(response),
         };
         Some(LocalResponse {
             origin: request.origin,
@@ -326,7 +324,7 @@ impl PendingRequests {
     }
 }
 
-fn format_response(response: Response, command_label: &str) -> Vec<String> {
+fn format_response(response: Response) -> Vec<String> {
     if response.command == "travel.ets" {
         return Vec::new();
     }
@@ -363,126 +361,10 @@ fn format_response(response: Response, command_label: &str) -> Vec<String> {
                     .map(|text| text.lines().map(str::to_owned).collect())
                     .unwrap_or_else(|| vec!["SledServ returned an invalid hint.".to_owned()]);
             }
-            if let Some(lines) = format_travel_tree(&response.command, &data) {
-                let mut labeled = Vec::with_capacity(lines.len() + 1);
-                labeled.push(command_label.to_owned());
-                labeled.extend(lines);
-                return labeled;
-            }
             let mut lines = vec![format!("Sledteam {}:", response.command)];
             format_value(&data, 0, &mut lines);
             lines
         }
-    }
-}
-
-#[derive(Deserialize)]
-struct NamedResource {
-    ulid: String,
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct CurrentPosition {
-    expedition_id: String,
-    trail_id: String,
-}
-
-#[derive(Deserialize)]
-struct ExpeditionListData {
-    current: Option<CurrentPosition>,
-    expeditions: Vec<NamedResource>,
-}
-
-#[derive(Deserialize)]
-struct TrailListData {
-    current: Option<CurrentPosition>,
-    expedition: NamedResource,
-    trails: Vec<NamedResource>,
-}
-
-#[derive(Deserialize)]
-struct SpanListData {
-    trail: NamedResource,
-    spans: Vec<NamedResource>,
-}
-
-fn format_travel_tree(command: &str, data: &Value) -> Option<Vec<String>> {
-    match command {
-        "travel.expedition.list" => {
-            let data: ExpeditionListData = yaml_serde::from_value(data.clone()).ok()?;
-            let current = data
-                .current
-                .as_ref()
-                .map(|current| current.expedition_id.as_str());
-            Some(top_level_list(data.expeditions, current))
-        }
-        "travel.trail.list" => {
-            let data: TrailListData = yaml_serde::from_value(data.clone()).ok()?;
-            let current = data
-                .current
-                .as_ref()
-                .map(|current| current.trail_id.as_str());
-            let mut lines = vec![format!("└── {}", data.expedition.name)];
-            append_children(&mut lines, "    ", data.trails, current);
-            Some(lines)
-        }
-        "travel.span.list" => {
-            let data: SpanListData = yaml_serde::from_value(data.clone()).ok()?;
-            let mut lines = vec![format!("└── {}", data.trail.name)];
-            append_children(&mut lines, "    ", data.spans, None);
-            Some(lines)
-        }
-        _ => None,
-    }
-}
-
-fn top_level_list(resources: Vec<NamedResource>, current: Option<&str>) -> Vec<String> {
-    if resources.is_empty() {
-        return vec!["(none)".to_owned()];
-    }
-    let last = resources.len() - 1;
-    resources
-        .into_iter()
-        .enumerate()
-        .map(|(idx, resource)| {
-            let branch = if idx == last {
-                "└──"
-            } else {
-                "├──"
-            };
-            format!("{branch} {}", active_name(&resource, current))
-        })
-        .collect()
-}
-
-fn append_children(
-    lines: &mut Vec<String>,
-    indent: &str,
-    resources: Vec<NamedResource>,
-    current: Option<&str>,
-) {
-    let Some(last) = resources.len().checked_sub(1) else {
-        return;
-    };
-    for (idx, resource) in resources.into_iter().enumerate() {
-        let branch = if idx == last {
-            "└──"
-        } else {
-            "├──"
-        };
-        lines.push(format!(
-            "{indent}{branch} {}",
-            active_name(&resource, current)
-        ));
-    }
-}
-
-fn active_name(resource: &NamedResource, current: Option<&str>) -> String {
-    if current == Some(resource.ulid.as_str()) {
-        format!("\u{2}{}\u{2}", resource.name)
-    } else {
-        resource.name.clone()
     }
 }
 

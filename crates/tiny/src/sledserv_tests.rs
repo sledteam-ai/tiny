@@ -15,16 +15,12 @@ fn ok_response(command: &str, data: &str) -> Response {
         .unwrap()
 }
 
-fn tree_response(command: &str, label: &str, data: &str) -> Vec<String> {
-    format_response(ok_response(command, data), label)
-}
-
 #[test]
 fn matches_out_of_order_responses_by_command() {
     let pending = PendingRequests::default();
     pending.record(
         channel("irc", "#first"),
-        "trail",
+        "hint",
         "01J00000000000000000000000",
     );
     pending.record(
@@ -90,32 +86,12 @@ fn shutdown_error_shows_only_the_user_facing_message() {
 
 #[test]
 fn syntax_errors_render_usage_without_protocol_details() {
-    let cases = [
-        (
-            "trail",
-            "travel.trail",
-            r#"["trail list [<expedition>]"]"#,
-            vec!["Usage: /trail list [<expedition>]"],
-        ),
-        (
-            "expedition",
-            "travel.expedition",
-            r#"["expedition list"]"#,
-            vec!["Usage: /expedition list"],
-        ),
-        (
-            "span",
-            "travel.span",
-            r#"["span list [<trail>|<expedition>/<trail>/]"]"#,
-            vec!["Usage: /span list [<trail>|<expedition>/<trail>/]"],
-        ),
-        (
-            "shutdown foo",
-            "runtime.shutdown",
-            r#"["shutdown"]"#,
-            vec!["Usage: /shutdown"],
-        ),
-    ];
+    let cases = [(
+        "shutdown foo",
+        "runtime.shutdown",
+        r#"["shutdown"]"#,
+        vec!["Usage: /shutdown"],
+    )];
 
     for (request, command, usage, expected) in cases {
         let pending = PendingRequests::default();
@@ -149,10 +125,10 @@ fn unknown_and_domain_errors_keep_their_readable_messages() {
             "Unknown command: /bearings",
         ),
         (
-            "trail list missing",
-            "travel.trail.list",
-            "expedition_not_found",
-            "An expedition named \"missing\" was not found.",
+            "hint",
+            "travel.hint",
+            "origin_required",
+            "A hint requires a Terrain channel origin.",
         ),
     ] {
         let pending = PendingRequests::default();
@@ -184,7 +160,7 @@ fn leaves_unrecognized_messages_and_senders_alone() {
                 .consume(
                     "irc",
                     NICK,
-                    r#"{"schema_version":1,"request_id":"01J00000000000000000000000","command":"travel.trail.list","status":"ok"}"#,
+                    r#"{"schema_version":1,"request_id":"01J00000000000000000000000","command":"travel.hint","status":"ok"}"#,
                 )
                 .is_none()
         );
@@ -192,96 +168,10 @@ fn leaves_unrecognized_messages_and_senders_alone() {
 }
 
 #[test]
-fn addressed_request_supplies_the_local_label_without_a_slash() {
-    let pending = PendingRequests::default();
-    pending.record(
-        channel("irc", "#01J00000000000000000000000"),
-        "/span list Beta",
-        "01J00000000000000000000000",
-    );
-
-    let response = pending
-            .consume(
-                "irc",
-                NICK,
-                r#"{"schema_version":1,"request_id":"01J00000000000000000000000","command":"travel.span.list","status":"ok","data":{"trail":{"ulid":"T1","name":"Beta"},"spans":[]}}"#,
-            )
-            .unwrap();
-
-    assert_eq!(response.lines, ["span list Beta", "└── Beta"]);
-}
-
-#[test]
-fn expedition_tree_marks_current_ulid_and_handles_no_current() {
-    let data = r#"{"current":{"expedition_id":"E2","trail_id":"T9"},"expeditions":[{"ulid":"E1","name":"Moonshot","project_root":"/secret","kind":"standard"},{"ulid":"E2","name":"Another Expedition"}]}"#;
-    assert_eq!(
-        tree_response("travel.expedition.list", "expedition list", data),
-        [
-            "expedition list",
-            "├── Moonshot",
-            "└── \u{2}Another Expedition\u{2}"
-        ]
-    );
-
-    let data = r#"{"current":null,"expeditions":[{"ulid":"E1","name":"Moonshot"}]}"#;
-    assert_eq!(
-        tree_response("travel.expedition.list", "expedition list", data),
-        ["expedition list", "└── Moonshot"]
-    );
-}
-
-#[test]
-fn trail_tree_only_marks_an_exact_current_ulid() {
-    let data = r#"{"current":{"expedition_id":"OTHER","trail_id":"T9"},"expedition":{"ulid":"E1","name":"Moonshot"},"trails":[{"ulid":"T1","name":"planning"},{"ulid":"T2","name":"irc"}]}"#;
-    assert_eq!(
-        tree_response("travel.trail.list", "trail list Moonshot", data),
-        [
-            "trail list Moonshot",
-            "└── Moonshot",
-            "    ├── planning",
-            "    └── irc"
-        ]
-    );
-
-    let data = r#"{"current":{"expedition_id":"E1","trail_id":"T2"},"expedition":{"ulid":"E1","name":"Moonshot"},"trails":[{"ulid":"T1","name":"planning"},{"ulid":"T2","name":"irc"}]}"#;
-    assert_eq!(
-        tree_response("travel.trail.list", "trail list", data),
-        [
-            "trail list",
-            "└── Moonshot",
-            "    ├── planning",
-            "    └── \u{2}irc\u{2}"
-        ]
-    );
-}
-
-#[test]
-fn span_tree_omits_expedition_and_active_styling() {
-    let data = r#"{"expedition":{"ulid":"E1","name":"Moonshot"},"trail":{"ulid":"T1","name":"irc"},"spans":[{"ulid":"S1","name":"ux"},{"ulid":"S2","name":"multiline"}]}"#;
-    let lines = tree_response("travel.span.list", "span list irc", data);
-    assert_eq!(
-        lines,
-        [
-            "span list irc",
-            "└── irc",
-            "    ├── ux",
-            "    └── multiline"
-        ]
-    );
-    let rendered = lines.join("");
-    assert!(!rendered.contains('\u{2}'));
-    assert!(!rendered.contains("Moonshot"));
-    assert!(!rendered.contains("S1"));
-}
-
-#[test]
 fn unsupported_success_response_keeps_structured_fallback() {
     assert_eq!(
-        format_response(
-            ok_response("travel.expedition.list", r#"{"name":"Moonshot"}"#),
-            "expedition list"
-        ),
-        ["Sledteam travel.expedition.list:", "name: Moonshot"]
+        format_response(ok_response("future.command", r#"{"name":"Moonshot"}"#)),
+        ["Sledteam future.command:", "name: Moonshot"]
     );
 }
 
