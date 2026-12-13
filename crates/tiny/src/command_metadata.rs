@@ -12,7 +12,7 @@ const SLED: &str = "Sled";
 static SLEDTEAM_COMMANDS: [CommandInfo; 8] = [
     CommandInfo::new("hint", "/hint", "Explain this channel’s purpose").in_section(TERRAIN),
     CommandInfo::new("help", "/help, /?", "Show Sledteam commands"),
-    CommandInfo::new("ets", "/ets", "Browse Expeditions, Trails and Spans").in_section(TERRAIN),
+    CommandInfo::new("ets", "/ets", "Navigate Expeditions, Trails and Spans").in_section(TERRAIN),
     CommandInfo::new("clear", "/clear", "Clear screen above cursor").in_section(SESSION),
     CommandInfo::new("close", "/close [reason]", "Close the current tab").in_section(SESSION),
     CommandInfo::new(

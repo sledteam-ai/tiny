@@ -46,7 +46,7 @@ fn hint(args: CmdArgs) {
 static ETS_CMD: Cmd = Cmd {
     name: "ets",
     cmd_fn: ets,
-    summary: "Browse Expeditions, Trails and Spans",
+    summary: "Navigate Expeditions, Trails and Spans",
     usage: "`/ets`",
 };
 
