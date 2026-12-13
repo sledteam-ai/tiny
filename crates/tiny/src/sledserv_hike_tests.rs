@@ -225,14 +225,50 @@ fn invalid_instructions_refusal_and_partial_success_report_committed_state() {
 }
 
 #[test]
+fn removed_commands_report_unknown_and_leave_the_conversation_open() {
+    run(async {
+        let mut fixture = Fixture::connect("").await;
+        fixture.join(&channel(TRAIL)).await;
+        wait_for(|| {
+            fixture
+                .ui
+                .joins
+                .is_joined(SERV, ChanNameRef::new(&channel(TRAIL)))
+        })
+        .await;
+        fixture
+            .tui
+            .focus_chan_tab(SERV, ChanNameRef::new(&channel(TRAIL)));
+        for command in ["/close", "/reload"] {
+            type_command(&fixture, command).await;
+            wait_for(|| {
+                fixture
+                    .screen()
+                    .contains(&format!("Unknown command: {command}"))
+            })
+            .await;
+            assert!(focused(&fixture, TRAIL));
+            quiet(&mut fixture).await;
+        }
+    });
+}
+
+#[test]
 fn closed_origin_uses_connection_feedback_and_late_join_preserves_membership() {
     run_with_timeout(Duration::from_secs(45), async {
         let mut fixture = Fixture::connect("").await;
         fixture.join(&channel(OTHER)).await;
         fixture.join(&channel(TRAIL)).await;
         let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
-        type_command(&fixture, "/close").await;
+        let origin = channel(TRAIL);
+        let origin = ChanNameRef::new(&origin);
+        fixture.client.part(origin, None);
         assert_eq!(fixture.until(|_| true).await, format!("PART #{TRAIL}"));
+        fixture
+            .send(&[format!(":{}!u@h PART #{TRAIL}", fixture.nick())])
+            .await;
+        wait_for(|| !fixture.ui.joins.is_joined(SERV, origin)).await;
+        fixture.ui.close_chan_tab(SERV, origin);
         wait_for(|| {
             !fixture
                 .tui

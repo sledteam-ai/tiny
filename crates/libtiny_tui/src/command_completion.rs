@@ -1,4 +1,5 @@
 use libtiny_common::CommandInfo;
+use std::collections::HashSet;
 use std::rc::Rc;
 use termbox_simple::{TB_BOLD, Termbox};
 
@@ -9,30 +10,49 @@ use crate::termbox;
 pub(crate) struct CommandCompletion {
     commands: Rc<[CommandInfo<String>]>,
     matching: Vec<usize>,
+    subcommands: bool,
     selected: usize,
 }
 
 impl CommandCompletion {
     pub(crate) fn new(commands: Rc<[CommandInfo<String>]>, prefix: &str) -> Option<Self> {
-        let matching = commands
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, command)| command.name.starts_with(prefix).then_some(idx))
-            .collect::<Vec<_>>();
-        (!matching.is_empty()).then_some(Self {
+        let mut completion = Self {
             commands,
-            matching,
+            matching: Vec::new(),
+            subcommands: false,
             selected: 0,
-        })
+        };
+        completion.update(prefix).then_some(completion)
     }
 
     pub(crate) fn update(&mut self, prefix: &str) -> bool {
+        let (parent, prefix) = match prefix.split_once(' ') {
+            Some((parent, prefix)) => (Some(parent), prefix.trim_start_matches(' ')),
+            None => (None, prefix),
+        };
+        let subcommands = parent.is_some();
+        if self.subcommands != subcommands {
+            self.matching.clear();
+            self.selected = 0;
+            self.subcommands = subcommands;
+        }
         let selected_command = self.matching.get(self.selected).copied();
+
+        let mut seen = HashSet::new();
         self.matching = self
             .commands
             .iter()
             .enumerate()
-            .filter_map(|(idx, command)| command.name.starts_with(prefix).then_some(idx))
+            .filter_map(|(idx, command)| {
+                let (root, subcommand) =
+                    command.name.split_once(' ').unwrap_or((&command.name, ""));
+                let label = match parent {
+                    None => root,
+                    Some(parent) if parent == root && !subcommand.is_empty() => subcommand,
+                    Some(_) => return None,
+                };
+                (label.starts_with(prefix) && seen.insert(label)).then_some(idx)
+            })
             .collect();
 
         if self.matching.is_empty() {
@@ -57,8 +77,22 @@ impl CommandCompletion {
         self.selected = (self.selected + 1) % self.matching.len();
     }
 
-    pub(crate) fn selected_command(&self) -> &CommandInfo<String> {
-        &self.commands[self.matching[self.selected]]
+    pub(crate) fn selected_insertion(&self) -> &str {
+        let index = self.matching[self.selected];
+        if self.subcommands {
+            &self.commands[index].name
+        } else {
+            self.label(index)
+        }
+    }
+
+    fn label(&self, index: usize) -> &str {
+        let name = &self.commands[index].name;
+        match name.split_once(' ') {
+            Some((_, subcommand)) if self.subcommands => subcommand,
+            Some((root, _)) => root,
+            None => name,
+        }
     }
 
     pub(crate) fn height(&self, parent_height: i32) -> i32 {
@@ -66,16 +100,13 @@ impl CommandCompletion {
     }
 
     #[cfg(test)]
-    pub(crate) fn matches(&self) -> Vec<CommandInfo<String>> {
-        self.matching
-            .iter()
-            .map(|idx| self.commands[*idx].clone())
-            .collect()
+    pub(crate) fn matches(&self) -> Vec<&str> {
+        self.matching.iter().map(|idx| self.label(*idx)).collect()
     }
 
     #[cfg(test)]
-    pub(crate) fn selected(&self) -> &CommandInfo<String> {
-        self.selected_command()
+    pub(crate) fn selected(&self) -> &str {
+        self.label(self.matching[self.selected])
     }
 
     pub(crate) fn draw(
@@ -97,10 +128,11 @@ impl CommandCompletion {
 
         let visible_rows = (height - 2) as usize;
         let content_width = width - 2;
+        let sigil = if self.subcommands { "" } else { "/" };
         let command_width = self
             .matching
             .iter()
-            .map(|idx| self.commands[*idx].name.len() + 1)
+            .map(|idx| self.label(*idx).len() + 1)
             .max()
             .unwrap_or(0)
             .min((content_width as usize) / 2);
@@ -114,7 +146,7 @@ impl CommandCompletion {
             .enumerate()
         {
             let command = &self.commands[*idx];
-            let label = format!("/{:<command_width$} ", command.name);
+            let label = format!("{sigil}{:<command_width$} ", self.label(*idx));
             let selected = match_idx == self.selected;
             let mut command_style = colors.user_msg;
             let mut summary_style = colors.faded;

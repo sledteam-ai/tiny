@@ -427,22 +427,20 @@ impl MessagingUI {
             .command_activity
             .as_ref()
             .and_then(|activity| match activity {
-                CommandActivity::Completion(completion) => Some(completion.selected_command()),
+                CommandActivity::Completion(completion) => Some(completion.selected_insertion()),
                 CommandActivity::Feedback(_) => None,
             })
         else {
             return false;
         };
 
-        self.input_field
-            .replace_text(&format!("/{} ", command.name));
-        self.command_activity = None;
-        self.resize(self.width, self.height);
+        self.input_field.replace_text(&format!("/{command} "));
+        self.update_command_completion();
         true
     }
 
     #[cfg(test)]
-    pub(crate) fn command_completion_matches(&self) -> Option<Vec<CommandInfo<String>>> {
+    pub(crate) fn command_completion_matches(&self) -> Option<Vec<&str>> {
         self.command_activity
             .as_ref()
             .and_then(|activity| match activity {
@@ -452,7 +450,7 @@ impl MessagingUI {
     }
 
     #[cfg(test)]
-    pub(crate) fn selected_command_completion(&self) -> Option<&CommandInfo<String>> {
+    pub(crate) fn selected_command_completion(&self) -> Option<&str> {
         self.command_activity
             .as_ref()
             .and_then(|activity| match activity {

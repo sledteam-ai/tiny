@@ -198,7 +198,17 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
             ]
         );
 
-        run_cmd("close", MsgSource::Serv { serv: "127.0.0.1".into() }, &defaults, &ui, &mut clients);
+        let disconnect = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = client_events.recv().await.expect("IRC connection event");
+                if matches!(event, libtiny_client::Event::Disconnected) {
+                    break event;
+                }
+            }
+        })
+        .await
+        .expect("server closed the IRC connection");
+        crate::conn::handle_conn_ev(&ui, &clients[0], disconnect);
         assert!(ui.pending_sledserv_origins().is_empty());
     });
 }

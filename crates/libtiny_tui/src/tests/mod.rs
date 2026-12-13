@@ -24,7 +24,11 @@ fn single_line_tui(w: u16, h: u16) -> TUI {
 }
 
 static COMPLETION_COMMANDS: [CommandInfo; 6] = [
-    CommandInfo::new("trail", "/trail <arg>", "Manage trails"),
+    CommandInfo::new(
+        "trail hike",
+        "/trail hike <name>",
+        "Establish and join a Trail",
+    ),
     CommandInfo::new("travel", "/travel", "Travel somewhere"),
     CommandInfo::new("task", "/task", "Manage tasks"),
     CommandInfo::new("span", "/span <arg>", "Manage spans"),
@@ -44,14 +48,14 @@ fn completion_names(tui: &TUI) -> Option<Vec<String>> {
     tui.get_tabs()[1]
         .widget
         .command_completion_matches()
-        .map(|commands| commands.into_iter().map(|command| command.name).collect())
+        .map(|commands| commands.into_iter().map(str::to_owned).collect())
 }
 
 fn selected_completion_name(tui: &TUI) -> Option<String> {
     tui.get_tabs()[1]
         .widget
         .selected_command_completion()
-        .map(|command| command.name.clone())
+        .map(str::to_owned)
 }
 
 #[test]
@@ -120,15 +124,21 @@ fn command_completion_filters_by_prefix_and_backspace_widens_results() {
 }
 
 #[test]
-fn command_completion_closes_after_command_name() {
+fn typing_a_command_shows_its_subcommands_until_argument_entry() {
     let mut tui = completion_tui();
     enter_string(&mut tui, "/trail");
-    assert_eq!(
-        completion_names(&tui),
-        Some(["trail"].map(str::to_owned).to_vec())
-    );
+    assert_eq!(completion_names(&tui), Some(vec!["trail".to_owned()]));
     enter_string(&mut tui, " ");
+    assert_eq!(completion_names(&tui), Some(vec!["hike".to_owned()]));
+    enter_string(&mut tui, "h");
+    assert_eq!(completion_names(&tui), Some(vec!["hike".to_owned()]));
+    enter_string(&mut tui, "ike ");
     assert_eq!(completion_names(&tui), None);
+    enter_string(&mut tui, "North ridge");
+    assert_eq!(
+        tui.get_tabs()[1].widget.input_text(),
+        "/trail hike North ridge"
+    );
 }
 
 #[test]
@@ -151,7 +161,8 @@ fn command_completion_renders_commands_and_shared_descriptions() {
     tui.draw();
     let screen = buffer_str(&tui.get_front_buffer(), 60, 14);
     assert!(screen.contains("/trail"));
-    assert!(screen.contains("Manage trails"));
+    assert!(screen.contains("Establish and join a Trail"));
+    assert!(!screen.contains("/trail hike"));
     assert!(screen.contains("/travel"));
     assert!(screen.contains("Travel somewhere"));
     assert!(!screen.chars().any(|ch| "─│┌┐└┘".contains(ch)));
@@ -215,7 +226,7 @@ fn command_completion_enter_accepts_without_executing() {
 }
 
 #[test]
-fn command_completion_tab_accepts_initial_selection_and_restores_layout() {
+fn accepting_parent_then_subcommand_leaves_input_ready_for_arguments() {
     let mut tui = completion_tui();
     let initial_height = tui.get_tabs()[1].widget.msg_area_height();
     enter_string(&mut tui, "/");
@@ -223,6 +234,16 @@ fn command_completion_tab_accepts_initial_selection_and_restores_layout() {
 
     assert!(tui.handle_input_event(Event::Key(Key::Tab)).is_none());
     assert_eq!(tui.get_tabs()[1].widget.input_text(), "/trail ");
+    assert_eq!(completion_names(&tui), Some(vec!["hike".to_owned()]));
+    tui.draw();
+    let screen = buffer_str(&tui.get_front_buffer(), 60, 14);
+    assert!(screen.contains("hike"));
+    assert!(!screen.contains("/hike"));
+    assert!(
+        tui.handle_input_event(Event::Key(Key::Char('\r')))
+            .is_none()
+    );
+    assert_eq!(tui.get_tabs()[1].widget.input_text(), "/trail hike ");
     assert_eq!(completion_names(&tui), None);
     assert_eq!(tui.get_tabs()[1].widget.input_focus(), "single_line");
     assert_eq!(tui.get_tabs()[1].widget.msg_area_height(), initial_height);

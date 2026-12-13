@@ -140,7 +140,7 @@ impl JoinIntents {
 }
 
 /// A task token prevents a retiring client for the same server from clearing or
-/// consuming the replacement client's intent after /close followed by /connect.
+/// consuming the replacement client's intent during reconnect.
 pub(crate) struct ConnectionLifetime<'a> {
     intents: &'a JoinIntents,
     serv: &'a str,

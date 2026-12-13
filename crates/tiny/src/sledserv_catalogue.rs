@@ -232,6 +232,13 @@ mod tests {
                 wait_for(|| fixture.screen().contains("Explain this channel’s purpose")).await;
                 let completion = fixture.screen();
                 for (index, command) in commands.iter().enumerate() {
+                    let (root, _) = command["form"].as_str().unwrap().split_once(' ').unwrap();
+                    assert_eq!(
+                        completion.contains(root),
+                        index < count,
+                        "{channel}: {root}"
+                    );
+                    assert!(!completion.contains(&format!("{root} hike")));
                     let summary = command["summary"].as_str().unwrap();
                     assert_eq!(
                         completion.contains(summary),

@@ -125,7 +125,6 @@ impl UI {
         }
     }
 
-    delegate!(close_server_tab(serv: &str,));
     pub(crate) fn new_chan_tab(&self, serv: &str, chan: &ChanNameRef) {
         self.ui
             .new_chan_tab_with_alias(serv, chan, Some(self.display_channel(serv, chan)));
@@ -134,6 +133,7 @@ impl UI {
         }
     }
     delegate_ui!(focus_chan_tab(serv: &str, chan: &ChanNameRef,));
+    #[cfg(test)]
     pub(crate) fn close_chan_tab(&self, serv: &str, chan: &ChanNameRef) {
         catalogue::invalidate_channel(self, serv, chan);
         self.ui.close_chan_tab(serv, chan);
@@ -144,7 +144,6 @@ impl UI {
 
     delegate_ui!(open_command_help(source: MsgSource,));
     delegate_ui!(set_channel_commands(serv: &str, chan: &ChanNameRef, commands: &[libtiny_common::CommandInfo<String>],));
-    delegate!(close_user_tab(serv: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));
     delegate!(add_msg(msg: &str, ts: OffsetDateTime, target: &MsgTarget,));
     pub(crate) fn add_mention(

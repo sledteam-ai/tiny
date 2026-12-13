@@ -627,8 +627,6 @@ impl<'de> Deserialize<'de> for Style {
 }
 
 pub(crate) fn parse_config(config_path: &Path) -> Result<Config, yaml_serde::Error> {
-    // tiny creates a config file with the defaults when it can't find one, but the config file can
-    // be deleted before a `/reload`.
     let contents = std::fs::read_to_string(config_path).map_err(|err| {
         <yaml_serde::Error as de::Error>::custom(format!(
             "Can't read config file '{}': {}",

@@ -230,6 +230,8 @@ Commands start with `/` character.
 
 - `/help` or `/?` opens a floating window with the applicable Sledteam commands.
   Help and completion use the same commands for the current conversation.
+  For a command with subcommands, select its top-level name first. For example,
+  selecting `/trail` offers `hike`. Select `hike` to enter the Trail name.
   Press F2 to open navigation help from command help or from a conversation
   using Sledteam’s key bindings. Press Esc to close either window and return to
   the conversation.
@@ -238,9 +240,6 @@ Commands start with `/` character.
 - `/msg <nick> <message>`: Send a message to a user. Creates a new tab.
 
 - `/join <channel>`: Join to a channel
-
-- `/close`: Close the current tab. Leaves the channel if the current tab is a
-  channel. Leaves the server if the tab is a server. You can use `/close <reason>` to send a goodbye message.
 
 - `/connect <hostname>:<port>`: Connect to a server. Uses `defaults` in the
   config file for nick, realname, hostname and auto cmds.
@@ -256,8 +255,6 @@ Commands start with `/` character.
 
 - `/names`: List all nicks in the current channel. You can use `/names <nick>` to
   check if a specific nick is in the channel.
-
-- `/reload`: Reload TUI configuration
 
 - `/clear`: Clears tab contents
 

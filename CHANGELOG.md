@@ -53,7 +53,6 @@ Thanks to @nate-sys and @jubalh for contributing to this release.
 - `/join` command errors now print usage help once instead of twice. (c512887)
 - Fix showing timestamp of the next message or activity after a `/clear`.
   (#417)
-- Fix a crash when the config file is deleted before a `/reload`. (3ea5678)
 
 # 2023/07/16: 0.11.0
 
@@ -61,8 +60,7 @@ Thanks to @ALEX11BR and @trevarj for contributing to this release.
 
 ## New features
 
-- `/close` and `/quit` commands now take optional message parameters to be sent
-  with PART and QUIT messages to the server. (#365, #395)
+- `/quit` now takes an optional message to send with QUIT. (#395)
 - Added support for SASL EXTERNAL authentication. See the [wiki
   page][sasl-wiki] for more details. (#196, #363)
 - Implemented rendering italic, bold, underline, strikethrough text. (#364,
@@ -469,9 +467,7 @@ get it from the git repo at <https://github.com/osa1/tiny>.
 - `/away` command implemented.
 - `/nick` command implemented for changing nicks.
 - HOME/END keys now scroll to top/bottom of a chat window.
-- Colors are now fully configurable! You can live reload config changes via the
-  `/reload` command. Thanks @umurgdk for the contribution!
-- Fixed a bug that caused re-joining `/close`d channels on reconnect.
+- Colors are now fully configurable. Thanks @umurgdk for the contribution!
 - tiny can now split long messages into smaller messages to make sure the
   command will fit into 512 bytes on the receiving side. (#15)
 - tiny now buffers outgoing messages and only write to sockets when they're

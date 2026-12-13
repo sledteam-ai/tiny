@@ -12,9 +12,7 @@ pub(super) const NOTIFY_CMD: CommandInfo = CommandInfo::new(
     "`/notify [off|mentions|messages]`",
     "Set channel notifications",
 );
-const RELOAD_CMD: CommandInfo = CommandInfo::new("reload", "`/reload`", "Reloads config file");
-
-const TUI_COMMANDS: [CommandInfo; 5] = [QUIT_CMD, CLEAR_CMD, IGNORE_CMD, NOTIFY_CMD, RELOAD_CMD];
+const TUI_COMMANDS: [CommandInfo; 4] = [QUIT_CMD, CLEAR_CMD, IGNORE_CMD, NOTIFY_CMD];
 
 pub fn command_infos() -> &'static [CommandInfo] {
     &TUI_COMMANDS

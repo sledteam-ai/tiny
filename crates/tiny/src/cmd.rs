@@ -4,8 +4,6 @@ use crate::utils;
 use libtiny_client::{Client, ServerInfo};
 use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget};
 
-use std::borrow::Borrow;
-
 // Sledteam-owned command dispatch lives separately from Tiny's native IRC commands.
 #[path = "sledteam_cmd.rs"]
 pub(crate) mod sledteam;
@@ -126,9 +124,8 @@ fn find_client<'a>(clients: &'a mut [Client], serv_name: &str) -> Option<&'a mut
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-static TINY_IRC_CMDS: [&Cmd; 11] = [
+static TINY_IRC_CMDS: [&Cmd; 10] = [
     &AWAY_CMD,
-    &CLOSE_CMD,
     &CMDS_CMD,
     &FULL_CMDS_CMD,
     &CONNECT_CMD,
@@ -197,56 +194,6 @@ fn away(args: CmdArgs) {
     };
     if let Some(client) = find_client(args.clients, args.src.serv_name()) {
         client.away(msg);
-    }
-}
-
-////////////////////////////////////////////////////////////////////////////////////////////////////
-
-static CLOSE_CMD: Cmd = Cmd {
-    name: "close",
-    cmd_fn: close,
-    summary: "Closes current tab",
-    usage: "`/close` or `/close <reason>`",
-};
-
-fn close(args: CmdArgs) {
-    let CmdArgs {
-        args,
-        ui,
-        clients,
-        src,
-        ..
-    } = args;
-    match src {
-        MsgSource::Serv { ref serv } if serv == "mentions" => {
-            // ignore
-        }
-        MsgSource::Serv { serv } => {
-            ui.joins.end_connection(&serv);
-            ui.clear_sledserv_requests(&serv);
-            ui.close_server_tab(&serv);
-            let client_idx = find_client_idx(clients, &serv).unwrap();
-            // TODO: this probably won't close the connection?
-            let mut client = clients.remove(client_idx);
-            if args.is_empty() {
-                client.quit(None);
-            } else {
-                client.quit(Some(args.to_string()));
-            }
-        }
-        MsgSource::Chan { serv, chan } => {
-            ui.joins.cancel(&serv, &chan);
-            ui.close_chan_tab(&serv, chan.borrow());
-            let client_idx = find_client_idx(clients, &serv).unwrap();
-            if args.is_empty() {
-                clients[client_idx].part(&chan, None);
-            } else {
-                clients[client_idx].part(&chan, Some(args.to_string()));
-            }
-        }
-        MsgSource::User { serv, nick } => {
-            ui.close_user_tab(&serv, &nick);
-        }
     }
 }
 
@@ -651,9 +598,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
             .collect::<Vec<_>>();
         assert_eq!(
             curated_names,
-            [
-                "hint", "help", "ets", "clear", "close", "quit", "reload", "shutdown",
-            ]
+            ["hint", "help", "ets", "clear", "quit", "shutdown"]
         );
         assert!(!curated_names.contains(&"join"));
         assert!(!curated_names.contains(&"ignore"));
@@ -667,10 +612,8 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
             "/ets",
             "Session",
             "/clear",
-            "/close [reason]",
             "/quit [reason]",
             "Sled",
-            "/reload",
             "/shutdown",
             "F2 — Navigation help",
             "Esc — Close",
@@ -701,6 +644,10 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
         let (full_output, _) = render_help("??");
         assert!(full_output.contains("Tiny / IRC Commands:"));
         assert!(full_output.contains("Sledteam Commands:"));
+        for removed in ["/close", "/reload"] {
+            assert!(!help_output.contains(removed));
+            assert!(!full_output.contains(removed));
+        }
         for info in command_infos() {
             assert!(
                 full_output.contains(&format!("{:<45} - {}", info.usage, info.summary)),

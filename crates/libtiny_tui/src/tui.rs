@@ -7,7 +7,7 @@
 #![allow(clippy::needless_collect)]
 
 use std::borrow::Borrow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::{self, SplitWhitespace};
 use time::OffsetDateTime;
 
@@ -91,9 +91,6 @@ pub struct TUI {
 
     key_map: KeyMap,
 
-    /// Config file path
-    config_path: Option<PathBuf>,
-
     /// TabConfig settings loaded from config file
     tab_configs: TabConfigs,
 
@@ -118,7 +115,7 @@ pub(crate) enum CmdResult {
 impl TUI {
     pub(crate) fn new(config_path: PathBuf) -> TUI {
         let tb = Termbox::init().unwrap(); // TODO: check errors
-        TUI::new_tb(Some(config_path), tb)
+        TUI::new_tb(Some(&config_path), tb)
     }
 
     /// Create a test instance. Does not render to the screen, just updates the termbox buffer.
@@ -163,10 +160,7 @@ impl TUI {
         &self.tabs
     }
 
-    fn new_tb(config_path: Option<PathBuf>, tb: Termbox) -> TUI {
-        // This is now done in reload_config() below
-        // tb.set_clear_attributes(colors.clear.fg as u8, colors.clear.bg as u8);
-
+    fn new_tb(config_path: Option<&Path>, tb: Termbox) -> TUI {
         let width = tb.width();
         let height = tb.height();
 
@@ -182,7 +176,6 @@ impl TUI {
             height,
             h_scroll: 0,
             key_map: KeyMap::default(),
-            config_path,
             tab_configs: TabConfigs::default(),
             help_dialog: None,
             terrain_browser: None,
@@ -199,7 +192,9 @@ impl TUI {
             &MsgTarget::Server { serv: "mentions" },
         );
 
-        tui.reload_config();
+        if let Some(path) = config_path {
+            tui.load_config(path);
+        }
         tui
     }
 
@@ -310,11 +305,6 @@ impl TUI {
                 self.notify(&mut words, src);
                 CmdResult::Handled
             }
-            Some("reload") => {
-                self.reload_config();
-                self.add_client_notify_msg("Reloaded config file.", &MsgTarget::CurrentTab);
-                CmdResult::Handled
-            }
             Some("help") => {
                 // Fall through so the client can render all command groups together.
                 CmdResult::Pass
@@ -333,53 +323,38 @@ impl TUI {
         }
     }
 
-    pub(crate) fn load_config(&mut self) -> Option<Config> {
-        if let Some(ref config_path) = self.config_path {
-            match parse_config(config_path) {
-                Err(err) => {
-                    self.add_client_err_msg(
-                        &format!("Can't parse TUI config: {err}"),
-                        &MsgTarget::CurrentTab,
-                    );
-                    None
-                }
-                Ok(config) => Some(config),
+    fn load_config(&mut self, path: &Path) {
+        let config = match parse_config(path) {
+            Ok(config) => config,
+            Err(err) => {
+                self.add_client_err_msg(
+                    &format!("Can't parse TUI config: {err}"),
+                    &MsgTarget::CurrentTab,
+                );
+                return;
             }
-        } else {
-            None
-        }
-    }
+        };
 
-    fn apply_config(&mut self, config: Option<Config>) {
-        if let Some(config) = config {
-            self.tab_configs = TabConfigs::from(&config);
-            let Config {
-                colors,
-                scrollback,
-                max_nick_length,
-                key_map,
-                layout,
-                ..
-            } = config;
-            self.set_colors(colors);
-            self.scrollback = scrollback.max(1);
-            self.key_map.load(&key_map.unwrap_or_default());
-            if let Some(layout) = layout {
-                match layout {
-                    crate::config::Layout::Compact => self.msg_layout = Layout::Compact,
-                    crate::config::Layout::Aligned => {
-                        self.msg_layout = Layout::Aligned {
-                            max_nick_len: max_nick_length,
-                        }
-                    }
-                }
-            }
+        self.tab_configs = TabConfigs::from(&config);
+        let Config {
+            colors,
+            scrollback,
+            max_nick_length,
+            key_map,
+            layout,
+            ..
+        } = config;
+        self.set_colors(colors);
+        self.scrollback = scrollback.max(1);
+        self.key_map.load(&key_map.unwrap_or_default());
+        if let Some(layout) = layout {
+            self.msg_layout = match layout {
+                crate::config::Layout::Compact => Layout::Compact,
+                crate::config::Layout::Aligned => Layout::Aligned {
+                    max_nick_len: max_nick_length,
+                },
+            };
         }
-    }
-
-    fn reload_config(&mut self) {
-        let config = self.load_config();
-        self.apply_config(config);
     }
 
     fn set_colors(&mut self, colors: Colors) {
