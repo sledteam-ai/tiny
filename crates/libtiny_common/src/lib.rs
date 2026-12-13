@@ -12,6 +12,7 @@ pub struct CommandInfo<T = &'static str> {
     pub name: T,
     pub usage: T,
     pub summary: T,
+    pub section: Option<&'static str>,
 }
 
 impl CommandInfo {
@@ -24,7 +25,13 @@ impl CommandInfo {
             name,
             usage,
             summary,
+            section: None,
         }
+    }
+
+    pub const fn in_section(mut self, section: &'static str) -> Self {
+        self.section = Some(section);
+        self
     }
 }
 

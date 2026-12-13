@@ -7,13 +7,13 @@ mod composer;
 pub mod config;
 mod exit_dialogue;
 mod focus_history;
+mod help_dialog;
 mod input_area;
 mod key_map;
 mod line_split;
 mod messaging;
 #[doc(hidden)]
 pub mod msg_area; // Public to be able to use in an example
-mod navigation_dialog;
 mod notifier;
 mod tab;
 mod termbox;
@@ -271,6 +271,7 @@ macro_rules! delegate {
 
 impl TUI {
     delegate!(draw());
+    delegate!(open_command_help(source: MsgSource,));
     delegate!(set_channel_commands(serv: &str, chan: &ChanNameRef, commands: &[libtiny_common::CommandInfo<String>],));
     delegate!(set_command_completions(commands: &'static [libtiny_common::CommandInfo],));
     delegate!(restore_composition(lines: &[String], target: &MsgTarget,));

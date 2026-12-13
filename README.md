@@ -228,7 +228,12 @@ Default key bindings:
 
 Commands start with `/` character.
 
-- `/help`: Show help messages of commands listed below.
+- `/help` or `/?` opens a floating window with the applicable Sledteam commands.
+  Help and completion use the same commands for the current conversation.
+  Press F2 to open navigation help from command help or from a conversation
+  using Sledteam’s key bindings. Press Esc to close either window and return to
+  the conversation.
+- `/??` prints the extended Tiny, IRC and Sledteam command reference.
 
 - `/msg <nick> <message>`: Send a message to a user. Creates a new tab.
 

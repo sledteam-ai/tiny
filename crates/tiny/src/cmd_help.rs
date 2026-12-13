@@ -13,47 +13,14 @@ fn print_command_infos<T: std::fmt::Display>(ui: &UI, infos: impl Iterator<Item 
     }
 }
 
-pub(super) fn print_sledteam_help(args: CmdArgs) {
+pub(super) fn open_command_help(args: CmdArgs) {
     let CmdArgs {
         ui, src, clients, ..
     } = args;
     if let Some(client) = find_client(clients, src.serv_name()) {
         crate::sledserv::catalogue::request(ui, client, &src);
     }
-    fn entry(ui: &UI, info: CommandInfo<impl std::fmt::Display>) {
-        ui.add_client_msg(
-            &format!("{:<33} - {}", info.usage, info.summary),
-            &MsgTarget::CurrentTab,
-        );
-    }
-
-    fn heading(ui: &UI, heading: &str) {
-        ui.add_client_msg(&format!("\x02{heading}\x0f"), &MsgTarget::CurrentTab);
-    }
-
-    let commands = crate::command_metadata::sledteam_commands();
-    let command = |name| *commands.iter().find(|info| info.name == name).unwrap();
-
-    entry(ui, command("help"));
-
-    ui.add_client_msg("", &MsgTarget::CurrentTab);
-    heading(ui, "Terrain");
-    entry(ui, command("ets"));
-    entry(ui, command("hint"));
-    for info in ui.catalogues.entries(&src) {
-        entry(ui, info);
-    }
-
-    ui.add_client_msg("", &MsgTarget::CurrentTab);
-    heading(ui, "Session");
-    entry(ui, command("clear"));
-    entry(ui, command("close"));
-    entry(ui, command("quit"));
-
-    ui.add_client_msg("", &MsgTarget::CurrentTab);
-    heading(ui, "Sled");
-    entry(ui, command("reload"));
-    entry(ui, command("shutdown"));
+    ui.open_command_help(src);
 }
 
 pub(super) fn print_full_help(args: CmdArgs) {

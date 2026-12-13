@@ -142,6 +142,7 @@ impl UI {
         }
     }
 
+    delegate_ui!(open_command_help(source: MsgSource,));
     delegate_ui!(set_channel_commands(serv: &str, chan: &ChanNameRef, commands: &[libtiny_common::CommandInfo<String>],));
     delegate!(close_user_tab(serv: &str, nick: &str,));
     delegate!(add_client_msg(msg: &str, target: &MsgTarget,));

@@ -136,6 +136,7 @@ pub(super) fn decode(data: yaml_serde::Value) -> Option<Entries> {
                 name: name.to_owned(),
                 usage: entry.form,
                 summary: entry.summary,
+                section: Some(crate::command_metadata::TERRAIN),
             })
         })
         .collect()
@@ -148,6 +149,7 @@ mod tests {
     use serde_json::{Value, json};
     use term_input::Key;
 
+    const EXPEDITION: &str = "#01J00000000000000000000003";
     const TRAIL: &str = "#01J00000000000000000000001";
     const SPAN: &str = "#01J00000000000000000000002";
 
@@ -192,6 +194,60 @@ mod tests {
     }
 
     #[test]
+    fn help_and_completion_follow_the_catalogue_for_each_conversation() {
+        run(async {
+            let mut fixture = Fixture::connect("").await;
+            fixture
+                .tui
+                .set_command_completions(crate::command_metadata::sledteam_commands());
+            let commands = [
+                json!({"form":"/trail hike <name>","summary":"Establish and join a Trail"}),
+                json!({"form":"/span hike <name>","summary":"Establish and join a Span"}),
+            ];
+            for (channel, count) in [(EXPEDITION, 1), (TRAIL, 2), (SPAN, 0)] {
+                fixture.join(channel).await;
+                let lookup = request(&mut fixture, channel).await;
+                fixture
+                    .ui
+                    .focus_chan_tab(SERV, &ChanName::new(channel.into()));
+                fixture.ui.draw();
+                let conversation = fixture.screen();
+
+                enter(&fixture, "/?").await;
+                wait_for(|| fixture.screen().contains("Command help")).await;
+                assert!(fixture.screen().contains("/ets"));
+                assert!(!fixture.screen().contains("hike <name>"));
+
+                // A pending request leaves local help available and updates it on reply.
+                reply(&mut fixture, &lookup, json!(commands[..count])).await;
+                let help = fixture.screen();
+                for (index, command) in commands.iter().enumerate() {
+                    let form = command["form"].as_str().unwrap();
+                    assert_eq!(help.contains(form), index < count, "{channel}: {form}");
+                }
+                fixture.scroll(Key::Esc).await;
+                wait_for(|| fixture.screen() == conversation).await;
+
+                fixture.scroll(Key::Char('/')).await;
+                wait_for(|| fixture.screen().contains("Explain this channel’s purpose")).await;
+                let completion = fixture.screen();
+                for (index, command) in commands.iter().enumerate() {
+                    let summary = command["summary"].as_str().unwrap();
+                    assert_eq!(
+                        completion.contains(summary),
+                        index < count,
+                        "{channel}: {summary}"
+                    );
+                }
+                fixture.scroll(Key::Esc).await;
+                fixture.scroll(Key::Ctrl('a')).await;
+                fixture.scroll(Key::Ctrl('k')).await;
+                wait_for(|| fixture.screen() == conversation).await;
+            }
+        });
+    }
+
+    #[test]
     fn catalogue_stays_with_the_confirmed_channel_across_focus_departure_and_reconnect() {
         run(async {
             let mut fixture = Fixture::connect("").await;
@@ -230,8 +286,11 @@ mod tests {
             fixture.scroll(Key::Esc).await;
             fixture.scroll(Key::Ctrl('a')).await;
             fixture.scroll(Key::Ctrl('k')).await;
-            enter(&fixture, "/help ").await;
+            enter(&fixture, "/help").await;
+            fixture.scroll(Key::Char('\r')).await;
             wait_for(|| fixture.screen().contains("/span hike <name>")).await;
+            fixture.scroll(Key::Esc).await;
+            wait_for(|| !fixture.screen().contains("Command help")).await;
 
             fixture
                 .send(&[format!(":{}!u@h PART {TRAIL}", fixture.nick())])

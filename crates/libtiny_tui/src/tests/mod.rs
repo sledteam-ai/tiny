@@ -589,10 +589,10 @@ fn configured_navigation_help_key_can_be_remapped_without_leaving_f2_active() {
     assert!(tui.navigation_dialog_visible());
     tui.draw();
     assert!(buffer_str(&tui.get_front_buffer(), 70, 30).contains("Navigation"));
-    tui.handle_input_event(Event::Key(Key::Esc));
-    assert!(tui.navigation_dialog_visible());
     enter_string(&mut tui, " ignored");
     tui.handle_input_event(Event::Key(Key::FKey(FKey::F3)));
+    assert!(tui.navigation_dialog_visible());
+    tui.handle_input_event(Event::Key(Key::Esc));
     assert!(!tui.navigation_dialog_visible());
     assert!(matches!(
         tui.handle_input_event(Event::Key(Key::Char('\r'))),
@@ -603,7 +603,8 @@ fn configured_navigation_help_key_can_be_remapped_without_leaving_f2_active() {
     tui.handle_input_event(Event::Key(Key::Tab));
     enter_string(&mut tui, "composer draft");
     tui.handle_input_event(Event::Key(Key::FKey(FKey::F3)));
-    tui.handle_input_event(Event::Key(Key::FKey(FKey::F3)));
+    tui.handle_input_event(Event::Key(Key::Esc));
+    assert_eq!(tui.get_tabs()[1].widget.input_focus(), "composer");
     assert!(matches!(
         tui.handle_input_event(Event::Key(Key::Tab)),
         Some(crate::tui::TUIRet::Lines { lines, .. }) if lines == ["composer draft"]

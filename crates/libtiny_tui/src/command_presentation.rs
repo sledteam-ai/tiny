@@ -1,4 +1,4 @@
-//! Base command metadata and per-channel completion entries.
+//! Base command metadata and per-conversation command metadata.
 
 use super::TUI;
 use libtiny_common::{ChanNameRef, CommandInfo};
@@ -28,6 +28,7 @@ impl TUI {
                 name: info.name.to_owned(),
                 usage: info.usage.to_owned(),
                 summary: info.summary.to_owned(),
+                section: info.section,
             })
             .collect();
         for tab in &mut self.tabs {

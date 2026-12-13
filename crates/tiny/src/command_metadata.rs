@@ -5,19 +5,24 @@
 
 use libtiny_common::CommandInfo;
 
-pub(crate) static SLEDTEAM_COMMANDS: [CommandInfo; 8] = [
-    CommandInfo::new("hint", "/hint", "Explain this channel’s purpose"),
+pub(crate) const TERRAIN: &str = "Terrain";
+const SESSION: &str = "Session";
+const SLED: &str = "Sled";
+
+static SLEDTEAM_COMMANDS: [CommandInfo; 8] = [
+    CommandInfo::new("hint", "/hint", "Explain this channel’s purpose").in_section(TERRAIN),
     CommandInfo::new("help", "/help, /?", "Show Sledteam commands"),
-    CommandInfo::new("ets", "/ets", "Browse Expeditions, Trails and Spans"),
-    CommandInfo::new("clear", "/clear", "Clear screen above cursor"),
-    CommandInfo::new("close", "/close [reason]", "Close the current tab"),
+    CommandInfo::new("ets", "/ets", "Browse Expeditions, Trails and Spans").in_section(TERRAIN),
+    CommandInfo::new("clear", "/clear", "Clear screen above cursor").in_section(SESSION),
+    CommandInfo::new("close", "/close [reason]", "Close the current tab").in_section(SESSION),
     CommandInfo::new(
         "quit",
         "/quit [reason]",
         "Exit this Sled session without shutting down Sledteam",
-    ),
-    CommandInfo::new("reload", "/reload", "Reload configuration"),
-    CommandInfo::new("shutdown", "/shutdown", "Shut down the Sledteam system"),
+    )
+    .in_section(SESSION),
+    CommandInfo::new("reload", "/reload", "Reload configuration").in_section(SLED),
+    CommandInfo::new("shutdown", "/shutdown", "Shut down the Sledteam system").in_section(SLED),
 ];
 
 pub(crate) fn sledteam_commands() -> &'static [CommandInfo] {

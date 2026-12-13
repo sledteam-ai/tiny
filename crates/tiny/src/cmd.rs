@@ -12,7 +12,7 @@ pub(crate) mod sledteam;
 
 #[path = "cmd_help.rs"]
 mod help_presentation;
-use help_presentation::{print_full_help, print_sledteam_help};
+use help_presentation::{open_command_help, print_full_help};
 
 #[path = "participant_commands.rs"]
 mod participant_commands;
@@ -161,7 +161,7 @@ fn cmds(args: CmdArgs) {
         );
     }
 
-    print_sledteam_help(args);
+    open_command_help(args);
 }
 
 static FULL_CMDS_CMD: Cmd = Cmd {
@@ -494,7 +494,7 @@ static HELP_CMD: Cmd = Cmd {
 };
 
 fn help(args: CmdArgs) {
-    print_sledteam_help(args);
+    open_command_help(args);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -604,6 +604,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
             let (snd_input, rcv_input) = mpsc::channel(1);
             let input = ReceiverStream::new(rcv_input).map(Ok);
             let (tui, _tui_events) = TUI::run_test(160, 60, input);
+            tui.set_command_completions(crate::command_metadata::sledteam_commands());
             let ui = UI::new(
                 tui.clone(),
                 None,
@@ -651,50 +652,47 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
         assert_eq!(
             curated_names,
             [
-                "hint",
-                "help",
-                "ets",
-                "clear",
-                "close",
-                "quit",
-                "reload",
-                "shutdown",
+                "hint", "help", "ets", "clear", "close", "quit", "reload", "shutdown",
             ]
         );
         assert!(!curated_names.contains(&"join"));
         assert!(!curated_names.contains(&"ignore"));
 
-        let expected_help = [
-            "/help, /?                         - Show Sledteam commands",
-            "Terrain",
-            "/ets                              - Browse Expeditions, Trails and Spans",
-            "/hint                             - Explain this channel’s purpose",
-            "Session",
-            "/clear                            - Clear screen above cursor",
-            "/close [reason]                   - Close the current tab",
-            "/quit [reason]                    - Exit this Sled session without shutting down Sledteam",
-            "Sled",
-            "/reload                           - Reload configuration",
-            "/shutdown                         - Shut down the Sledteam system",
-        ];
         let mut previous = 0;
-        for expected in expected_help {
+        for expected in [
+            "Command help",
+            "/help, /?",
+            "Terrain",
+            "/hint",
+            "/ets",
+            "Session",
+            "/clear",
+            "/close [reason]",
+            "/quit [reason]",
+            "Sled",
+            "/reload",
+            "/shutdown",
+            "F2 — Navigation help",
+            "Esc — Close",
+        ] {
             let position = help_output[previous..]
                 .find(expected)
-                .unwrap_or_else(|| {
-                    panic!("missing curated help line: {expected}; output: {help_output:?}")
-                });
+                .unwrap_or_else(|| panic!("missing help text: {expected}"));
             previous += position + expected.len();
         }
 
         for heading in ["Terrain", "Session", "Sled"] {
-            let row = help_output
+            let (row, text) = help_output
                 .lines()
-                .position(|line| line.trim_end() == heading)
+                .enumerate()
+                .find(|(_, line)| line.trim().trim_matches('│').trim() == heading)
                 .unwrap();
-            let cell = help_buffer.cells[row * 160];
-            let normal_help_cell = help_buffer.cells[(row + 1) * 160];
-            assert_eq!(cell.ch, heading.chars().next().unwrap());
+            let col = text
+                .chars()
+                .position(|ch| ch == heading.chars().next().unwrap())
+                .unwrap();
+            let cell = help_buffer.cells[row * 160 + col];
+            let normal_help_cell = help_buffer.cells[(row + 1) * 160 + col];
             assert_eq!(cell.fg, normal_help_cell.fg | termbox_simple::TB_BOLD);
             assert_eq!(cell.bg, normal_help_cell.bg);
         }
@@ -716,11 +714,9 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
                 parse_cmd(command).is_some(),
                 "/{command} is no longer executable"
             );
-            let info = command_infos()
-                .find(|info| info.name == command)
-                .unwrap();
+            let info = command_infos().find(|info| info.name == command).unwrap();
             let rendered = format!("{:<45} - {}", info.usage, info.summary);
-            assert!(!help_output.contains(&rendered));
+            assert!(!help_output.contains(&format!("/{command}")));
             assert!(full_output.contains(&rendered));
         }
 
@@ -731,11 +727,9 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
                     .any(|info| info.name == command),
                 "/{command} is no longer executable by the TUI"
             );
-            let info = command_infos()
-                .find(|info| info.name == command)
-                .unwrap();
+            let info = command_infos().find(|info| info.name == command).unwrap();
             let rendered = format!("{:<45} - {}", info.usage, info.summary);
-            assert!(!help_output.contains(&rendered));
+            assert!(!help_output.contains(&format!("/{command}")));
             assert!(full_output.contains(&rendered));
         }
     });

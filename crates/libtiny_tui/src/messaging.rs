@@ -34,7 +34,7 @@ pub(crate) struct MessagingUI {
     /// Completion or retry-oriented feedback shown in the command auxiliary region.
     command_activity: Option<CommandActivity>,
 
-    command_infos: std::rc::Rc<[CommandInfo<String>]>,
+    pub(crate) command_infos: std::rc::Rc<[CommandInfo<String>]>,
 
     exit_dialogue: Option<ExitDialogue>,
 

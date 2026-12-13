@@ -8,7 +8,7 @@ use term_input::{Arrow, Key};
 use termbox_simple::{TB_BOLD, TB_UNDERLINE, Termbox};
 use unicode_width::UnicodeWidthChar;
 
-use crate::{config::Colors, navigation_dialog::draw_frame};
+use crate::{config::Colors, help_dialog::draw_frame};
 
 #[derive(Debug, Deserialize)]
 pub struct TerrainNode {

@@ -12,16 +12,16 @@ use std::str::{self, SplitWhitespace};
 use time::OffsetDateTime;
 
 use crate::config::{Colors, Config, TabConfig, TabConfigs, parse_config};
+use crate::help_dialog::{HelpDialog, HelpTopic};
 use crate::key_map::{KeyAction, KeyMap};
 use crate::messaging::{MessagingUI, Timestamp};
 use crate::msg_area::Layout;
-use crate::navigation_dialog;
 use crate::notifier::Notifier;
 use crate::tab::{Tab, tab_style, tab_switch_key};
 use crate::widget::WidgetRet;
 
 use libtiny_common::{ChanNameRef, CommandInfo, MsgSource, MsgTarget, TabStyle, TerrainAction};
-use term_input::{Event, Key};
+use term_input::{Event, FKey, Key};
 use termbox_simple::{CellBuf, Termbox};
 
 #[path = "history.rs"]
@@ -97,7 +97,7 @@ pub struct TUI {
     /// TabConfig settings loaded from config file
     tab_configs: TabConfigs,
 
-    navigation_dialog_visible: bool,
+    help_dialog: Option<HelpDialog>,
     pub(crate) terrain_browser: Option<crate::terrain_browser::Browser>,
 
     command_completions: std::rc::Rc<[CommandInfo<String>]>,
@@ -139,7 +139,9 @@ impl TUI {
 
     #[cfg(test)]
     pub(crate) fn navigation_dialog_visible(&self) -> bool {
-        self.navigation_dialog_visible
+        self.help_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.topic == HelpTopic::Navigation)
     }
 
     #[cfg(test)]
@@ -182,7 +184,7 @@ impl TUI {
             key_map: KeyMap::default(),
             config_path,
             tab_configs: TabConfigs::default(),
-            navigation_dialog_visible: false,
+            help_dialog: None,
             terrain_browser: None,
             command_completions: Default::default(),
             participant_labels: None,
@@ -535,6 +537,10 @@ impl TUI {
         self.clamp_tab_scroll();
     }
 
+    pub(crate) fn open_command_help(&mut self, source: MsgSource) {
+        self.help_dialog = Some(HelpDialog::new(HelpTopic::Commands(source)));
+    }
+
     pub(crate) fn handle_input_event(&mut self, ev: Event) -> Option<TUIRet> {
         if let Some(browser) = &mut self.terrain_browser {
             return match ev {
@@ -553,7 +559,7 @@ impl TUI {
             Event::Key(key) => self.keypressed(key),
 
             Event::String(str) => {
-                if self.navigation_dialog_visible {
+                if self.help_dialog.is_some() {
                     return None;
                 }
                 // For some reason on my terminal newlines in text are
@@ -581,17 +587,27 @@ impl TUI {
             _ => None,
         });
 
+        let navigation_key = key_action == Some(KeyAction::ToggleNavigationHelp);
+        if let Some(dialog) = &mut self.help_dialog {
+            // The footer's F2 shortcut also works with a remapped conversation binding.
+            let show_navigation = matches!(dialog.topic, HelpTopic::Commands(_))
+                && (navigation_key || key == Key::FKey(FKey::F2));
+            if key == Key::Esc {
+                self.help_dialog = None;
+            } else if show_navigation {
+                self.help_dialog = Some(HelpDialog::new(HelpTopic::Navigation));
+            } else {
+                dialog.scroll(key);
+            }
+            return None;
+        }
+
+        if navigation_key {
+            self.help_dialog = Some(HelpDialog::new(HelpTopic::Navigation));
+            return None;
+        }
+
         let key_action = key_action?;
-
-        if key_action == KeyAction::ToggleNavigationHelp {
-            self.navigation_dialog_visible = !self.navigation_dialog_visible;
-            return None;
-        }
-
-        if self.navigation_dialog_visible {
-            return None;
-        }
-
         match self.tabs[self.active_idx].widget.keypressed(&key_action) {
             WidgetRet::KeyHandled if key_action == KeyAction::Input('/') => {
                 Some(TUIRet::CommandCompletion(self.current_tab().clone()))
@@ -917,8 +933,23 @@ impl TUI {
 
         if let Some(browser) = &mut self.terrain_browser {
             browser.draw(&mut self.tb, &self.colors, self.width, self.height);
-        } else if self.navigation_dialog_visible {
-            navigation_dialog::draw(&mut self.tb, &self.colors, self.width, self.height);
+        } else if let Some(dialog) = &mut self.help_dialog {
+            let commands = match &dialog.topic {
+                HelpTopic::Commands(source) => self
+                    .tabs
+                    .iter()
+                    .find(|tab| &tab.src == source)
+                    .map(|tab| tab.widget.command_infos.as_ref())
+                    .unwrap_or(&self.command_completions),
+                HelpTopic::Navigation => &[],
+            };
+            dialog.draw(
+                &mut self.tb,
+                &self.colors,
+                self.width,
+                self.height,
+                commands,
+            );
         }
 
         self.tb.present();
