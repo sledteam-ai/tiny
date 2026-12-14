@@ -1,10 +1,10 @@
 //! Sledteam launch-session presentation and conversational integrity policy.
 //!
-//! The snapshot is a one-shot input from Sled. Canonical IRC channel names
+//! The snapshot is a one-shot managed launch input. Canonical IRC channel names
 //! remain the keys; terrain kinds and labels exist only for presentation.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, btree_map::Entry};
+use std::collections::{BTreeMap, HashMap, HashSet, btree_map::Entry};
 use std::rc::Rc;
 
 use libtiny_common::{ChanName, ChanNameRef};
@@ -21,6 +21,8 @@ pub(crate) struct SledteamSession {
     colours: ParticipantColours,
     participants: Rc<BTreeMap<String, String>>,
     initial_camp_hint: Rc<RefCell<Option<ChanName>>>,
+    initial_focus: Option<ChanName>,
+    pending_startup_joins: Rc<RefCell<HashSet<ChanName>>>,
     labels: Rc<RefCell<HashMap<ChanName, String>>>,
 }
 
@@ -179,6 +181,14 @@ impl SledteamSession {
             }
             *session.initial_camp_hint.borrow_mut() = Some(channel);
         }
+        if let Some(channel) = snapshot.initial_focus {
+            let channel = ChanName::new(channel);
+            if !session.labels.borrow().contains_key(&channel) {
+                return Err("initial focus must name a launch Terrain channel".to_owned());
+            }
+            *session.pending_startup_joins.borrow_mut() = session.channels().into_iter().collect();
+            session.initial_focus = Some(channel);
+        }
         Ok(session)
     }
 
@@ -244,6 +254,15 @@ impl SledteamSession {
         }
     }
 
+    // An explicit JOIN retains its usual focus policy. Seeded JOINs consume
+    // this preference once, in whichever order the server confirms them.
+    pub(crate) fn take_startup_focus(&self, channel: &ChanNameRef) -> Option<bool> {
+        self.pending_startup_joins
+            .borrow_mut()
+            .remove(channel)
+            .then(|| self.initial_focus.as_deref() == Some(channel))
+    }
+
     pub(crate) fn channels(&self) -> Vec<ChanName> {
         self.terrain
             .iter()
@@ -293,6 +312,7 @@ pub(crate) fn is_canonical_ulid(value: &str) -> bool {
 struct SnapshotWire {
     #[serde(default)]
     initial_camp_hint: Option<String>,
+    initial_focus: Option<String>,
     schema_version: u32,
     musher_nick: String,
     mushbot_nick: Option<String>,
@@ -348,6 +368,34 @@ fn unique_participants<'de, D: Deserializer<'de>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_focus_applies_to_seeded_joins_once_regardless_of_confirmation_order() {
+        let camp = "#01J000000000000000000000C0";
+        let trail = "#01J000000000000000000000C1";
+        let mut snapshot = serde_json::json!({
+            "schema_version": 2,
+            "musher_nick": "role-01J000000000000000000000A0",
+            "participants": {"role-01J000000000000000000000A0": "operator"},
+            "terrain": [
+                {"channel": camp, "kind": "expedition", "label": "camp"},
+                {"channel": trail, "kind": "trail", "label": "trail"}
+            ],
+            "initial_focus": camp,
+        });
+        let session = SledteamSession::parse(&snapshot.to_string()).unwrap();
+        assert_eq!(
+            session.take_startup_focus(ChanNameRef::new(camp)),
+            Some(true)
+        );
+        assert_eq!(
+            session.take_startup_focus(ChanNameRef::new(trail)),
+            Some(false)
+        );
+        assert_eq!(session.take_startup_focus(ChanNameRef::new(trail)), None);
+        snapshot["initial_focus"] = serde_json::json!("#01J000000000000000000000C2");
+        assert!(SledteamSession::parse(&snapshot.to_string()).is_err());
+    }
 
     #[test]
     fn snapshot_accepts_only_named_bright_colours_and_defaults_missing_fields() {

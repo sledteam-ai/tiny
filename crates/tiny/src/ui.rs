@@ -80,6 +80,12 @@ impl UI {
         self.is_managed_server(serv) && self.sledteam_session.is_terrain(channel)
     }
 
+    pub(crate) fn take_startup_focus(&self, serv: &str, channel: &ChanNameRef) -> Option<bool> {
+        self.uses_session(serv)
+            .then(|| self.sledteam_session.take_startup_focus(channel))
+            .flatten()
+    }
+
     pub(crate) fn take_initial_camp_hint(&self, serv: &str, channel: &ChanNameRef) -> bool {
         self.uses_session(serv) && self.sledteam_session.take_initial_camp_hint(channel)
     }

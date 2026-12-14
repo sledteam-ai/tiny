@@ -294,6 +294,7 @@ pub(crate) fn own_join(ui: &UI, serv: &str, chan: &ChanNameRef) {
         connection.pending.remove(chan)
     };
     ui.new_chan_tab(serv, chan);
+    let startup_focus = ui.take_startup_focus(serv, chan);
     let (focus, access_focus) = match pending {
         Some(join) => {
             let mut wants_focus = false;
@@ -302,7 +303,7 @@ pub(crate) fn own_join(ui: &UI, serv: &str, chan: &ChanNameRef) {
             }
             (join.focus, wants_focus)
         }
-        None => (JoinFocus::Foreground, false),
+        None => (JoinFocus::Background, startup_focus.unwrap_or(true)),
     };
     if focus == JoinFocus::Foreground || access_focus {
         ui.focus_chan_tab(serv, chan);
