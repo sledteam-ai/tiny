@@ -3,7 +3,11 @@
 use super::TUI;
 use libtiny_common::{ChanNameRef, CommandInfo};
 
-const QUIT_CMD: CommandInfo = CommandInfo::new("quit", "`/quit` or `/quit <reason>`", "Quit tiny");
+const QUIT_CMD: CommandInfo = CommandInfo::new(
+    "quit",
+    "`/quit` or `/quit <reason>`",
+    "Close this IRC session",
+);
 const CLEAR_CMD: CommandInfo = CommandInfo::new("clear", "`/clear`", "Clears current tab");
 const IGNORE_CMD: CommandInfo =
     CommandInfo::new("ignore", "`/ignore`", "Ignore join/quit messages");

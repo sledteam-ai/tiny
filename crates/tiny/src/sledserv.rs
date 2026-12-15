@@ -5,10 +5,10 @@
 use crate::ui::terrain_browser::{BrowserRequest, INVENTORY_COMMAND, SUBTREE_COMMAND};
 use libtiny_common::MsgSource;
 use serde::Deserialize;
+use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use yaml_serde::Value;
 
 #[path = "sledserv_hike.rs"]
 pub(crate) mod hike;
@@ -267,7 +267,7 @@ impl PendingRequests {
         }
         let join_resolution = match (&request.continuation, &response.outcome) {
             (Continuation::JoinChannel, Outcome::Ok { data: Some(data) }) => {
-                yaml_serde::from_value::<ResolvedChannel>(data.clone())
+                serde_json::from_value::<ResolvedChannel>(data.clone())
                     .ok()
                     .filter(|resolved| crate::sledteam_session::is_canonical_ulid(&resolved.ulid))
             }
@@ -371,11 +371,10 @@ fn format_response(response: Response) -> Vec<String> {
 fn format_value(value: &Value, indent: usize, lines: &mut Vec<String>) {
     let padding = "  ".repeat(indent);
     match value {
-        Value::Mapping(object) => {
+        Value::Object(object) => {
             for (key, value) in object {
-                let key = scalar(key);
                 match value {
-                    Value::Sequence(_) | Value::Mapping(_) => {
+                    Value::Array(_) | Value::Object(_) => {
                         lines.push(format!("{padding}{key}:"));
                         format_value(value, indent + 1, lines);
                     }
@@ -383,13 +382,13 @@ fn format_value(value: &Value, indent: usize, lines: &mut Vec<String>) {
                 }
             }
         }
-        Value::Sequence(values) => {
+        Value::Array(values) => {
             if values.is_empty() {
                 lines.push(format!("{padding}(none)"));
             }
             for value in values {
                 match value {
-                    Value::Sequence(_) | Value::Mapping(_) => {
+                    Value::Array(_) | Value::Object(_) => {
                         lines.push(format!("{padding}-"));
                         format_value(value, indent + 1, lines);
                     }
@@ -407,8 +406,7 @@ fn scalar(value: &Value) -> String {
         Value::String(value) => value.clone(),
         Value::Bool(value) => value.to_string(),
         Value::Number(value) => value.to_string(),
-        // SledServ responses are decoded from JSON, which cannot contain YAML tags.
-        Value::Sequence(_) | Value::Mapping(_) | Value::Tagged(_) => unreachable!(),
+        Value::Array(_) | Value::Object(_) => unreachable!(),
     }
 }
 

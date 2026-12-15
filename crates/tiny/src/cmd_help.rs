@@ -30,7 +30,7 @@ pub(super) fn print_full_help(args: CmdArgs) {
     if let Some(client) = find_client(clients, src.serv_name()) {
         crate::sledserv::catalogue::request(ui, client, &src);
     }
-    ui.add_client_msg("Tiny / IRC Commands:", &MsgTarget::CurrentTab);
+    ui.add_client_msg("IRC Commands:", &MsgTarget::CurrentTab);
     print_command_infos(
         ui,
         libtiny_tui::command_infos()

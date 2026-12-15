@@ -25,7 +25,7 @@ time = "0.3.47"
 tokio = { version = "1.53.3", default-features = false }
 tokio-stream = "0.1"
 unicode-width = "0.1"
-yaml_serde = "0.10.7"
+toml = "1.2.3"
 
 [profile.release]
 lto = true

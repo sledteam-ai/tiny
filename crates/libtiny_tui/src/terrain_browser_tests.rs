@@ -133,8 +133,6 @@ fn lazy_expansion_is_cached_and_the_viewport_tracks_selection_on_resize() {
 #[test]
 fn dismissal_restores_tab_scrollback_and_composer_draft() {
     let mut tui = TUI::new_test(45, 12);
-    let sledteam_keys = yaml_serde::from_str("alt_left: tab_prev\nalt_right: tab_next").unwrap();
-    tui.load_key_map(&sledteam_keys);
     tui.new_server_tab("test", None);
     tui.new_server_tab("other", None);
     tui.next_tab();
@@ -157,7 +155,7 @@ fn dismissal_restores_tab_scrollback_and_composer_draft() {
     tui.draw();
     assert!(buffer_str(&tui.get_front_buffer(), 45, 12).contains("Loading Terrain"));
     for key in [
-        Key::AltArrow(Arrow::Right),
+        Key::ShiftArrow(Arrow::Right),
         Key::AltArrow(Arrow::Down),
         Key::MouseWheelDown,
         Key::FKey(FKey::F2),
@@ -183,8 +181,8 @@ fn dismissal_restores_tab_scrollback_and_composer_draft() {
         Some(TUIRet::Lines { lines, .. }) if lines == ["first draft", "second draft"]
     ));
 
-    press(&mut tui, Key::AltArrow(Arrow::Right));
+    press(&mut tui, Key::ShiftArrow(Arrow::Right));
     assert_eq!(tui.current_tab().serv_name(), "other");
-    press(&mut tui, Key::AltArrow(Arrow::Left));
+    press(&mut tui, Key::ShiftArrow(Arrow::Left));
     assert_eq!(tui.current_tab().serv_name(), "test");
 }

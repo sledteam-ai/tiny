@@ -107,7 +107,7 @@ pub(crate) fn invalidate_server(ui: &UI, serv: &str) {
     });
 }
 
-pub(super) fn decode(data: yaml_serde::Value) -> Option<Entries> {
+pub(super) fn decode(data: serde_json::Value) -> Option<Entries> {
     #[derive(Deserialize)]
     struct Catalogue {
         commands: Vec<Entry>,
@@ -119,7 +119,7 @@ pub(super) fn decode(data: yaml_serde::Value) -> Option<Entries> {
         summary: String,
     }
 
-    let catalogue: Catalogue = yaml_serde::from_value(data).ok()?;
+    let catalogue: Catalogue = serde_json::from_value(data).ok()?;
     catalogue
         .commands
         .into_iter()

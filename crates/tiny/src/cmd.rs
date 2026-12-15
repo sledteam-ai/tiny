@@ -164,7 +164,7 @@ fn cmds(args: CmdArgs) {
 static FULL_CMDS_CMD: Cmd = Cmd {
     name: "??",
     cmd_fn: full_cmds,
-    summary: "Lists all Tiny, IRC, and Sledteam commands",
+    summary: "Lists all IRC and Sledteam commands",
     usage: "`/??`",
 };
 
@@ -582,7 +582,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
         let (alias_output, _) = render_help("?");
         assert_eq!(help_output, alias_output);
         assert!(!help_output.contains("Sledteam Commands:"));
-        assert!(!help_output.contains("Tiny / IRC Commands:"));
+        assert!(!help_output.contains("IRC Commands:"));
 
         for info in crate::command_metadata::sledteam_commands() {
             assert!(
@@ -642,7 +642,7 @@ fn test_help_views_are_curated_and_full_commands_remain_executable() {
         assert!(!help_output.contains("/??"));
 
         let (full_output, _) = render_help("??");
-        assert!(full_output.contains("Tiny / IRC Commands:"));
+        assert!(full_output.contains("IRC Commands:"));
         assert!(full_output.contains("Sledteam Commands:"));
         for removed in ["/close", "/reload"] {
             assert!(!help_output.contains(removed));

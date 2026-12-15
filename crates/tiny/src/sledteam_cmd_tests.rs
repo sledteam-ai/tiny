@@ -176,25 +176,25 @@ fn test_sledserv_aliases_send_origin_and_preserve_local_placement() {
         let mut ids = std::collections::HashSet::new();
         let messages: Vec<_> = server.await.unwrap().into_iter().map(|line| {
             let body = line.strip_prefix("PRIVMSG SledServ :").unwrap();
-            if !body.starts_with('{') { return line; }
+            if !body.starts_with('{') { return serde_json::Value::String(body.into()); }
             let mut envelope: serde_json::Value = serde_json::from_str(body).unwrap();
             let id = envelope.as_object_mut().unwrap().remove("request_id").unwrap();
             let id = id.as_str().unwrap();
             assert!(id.parse::<ulid::Ulid>().is_ok());
             assert!(ids.insert(id.to_owned()));
-            format!("PRIVMSG SledServ :{envelope}")
+            envelope
         }).collect();
         assert_eq!(ids.len(), 5);
         assert_eq!(
             messages,
             vec![
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"hint","origin":"01J00000000000000000000000"})),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"terrain browse","origin":null})).to_owned(),
-                "PRIVMSG SledServ :ets".to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"expedition subtree 01J00000000000000000000000","origin":"01J00000000000000000000000"})),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"shutdown","origin":"01J00000000000000000000000"})).to_owned(),
-                "PRIVMSG SledServ :shutdown".to_owned(),
-                format!("PRIVMSG SledServ :{}", serde_json::json!({"schema_version":1,"command":"channel resolve wheel","origin":null})),
+                serde_json::json!({"schema_version":1,"command":"hint","origin":"01J00000000000000000000000"}),
+                serde_json::json!({"schema_version":1,"command":"terrain browse","origin":null}),
+                serde_json::json!("ets"),
+                serde_json::json!({"schema_version":1,"command":"expedition subtree 01J00000000000000000000000","origin":"01J00000000000000000000000"}),
+                serde_json::json!({"schema_version":1,"command":"shutdown","origin":"01J00000000000000000000000"}),
+                serde_json::json!("shutdown"),
+                serde_json::json!({"schema_version":1,"command":"channel resolve wheel","origin":null}),
             ]
         );
 

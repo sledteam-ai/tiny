@@ -14,7 +14,7 @@ fn main() {
     let local = tokio::task::LocalSet::new();
 
     local.block_on(&runtime, async move {
-        let (tui, _) = TUI::run(PathBuf::from("../tiny/config.yml"));
+        let (tui, _) = TUI::run(PathBuf::from("../tiny/irc.toml"));
         tui.new_server_tab("debug", None);
         let debug_tab = MsgTarget::Server { serv: "debug" };
 

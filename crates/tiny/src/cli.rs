@@ -127,30 +127,20 @@ fn parse_vocal_endpoint(value: &str) -> Option<VocalEndpoint> {
 fn print_version() {
     let crate_version = env!("CARGO_PKG_VERSION");
     let commit_hash = env!("GIT_HASH");
-    println!("tiny {crate_version} ({commit_hash})");
+    println!("Sledteam IRC client {crate_version} ({commit_hash})");
 }
 
 fn print_help() {
-    print_version();
-    let crate_authors = env!("CARGO_PKG_AUTHORS");
-    let crate_description = env!("CARGO_PKG_DESCRIPTION");
     println!(
         "\
-{crate_authors}
-{crate_description}
+Sledteam IRC client
 
-USAGE:
-    tiny [OPTIONS] [servers]
+Usage: sled-tiny [OPTIONS] [servers]
 
-ARGS:
-    <servers>       Servers to connect. For example, `tiny foo bar` connects to servers whose
-                    names contain \"foo\" OR \"bar\".
+    [servers]              Connect to configured servers matching these address substrings
 
-OPTIONS:
-    -c, --config <FILE>           Use this config file
-        --sledteam-session <JSON> Use a launch-time Sledteam session snapshot
-        --sledteam-vocal <HOST:PORT>
-                                  Override the Vocal endpoint for this launch
+Options:
+    -c, --config <FILE>     Use the specified IRC settings file
     -h, --help             Print help information
     -V, --version          Print version information",
     )

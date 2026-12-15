@@ -596,7 +596,7 @@ fn escape_cancels_and_discards_the_composer() {
 #[test]
 fn configured_navigation_help_key_can_be_remapped_without_leaving_f2_active() {
     let mut tui = TUI::new_test(70, 30);
-    let key_map: KeyMap = yaml_serde::from_str("f3: toggle_navigation_help").unwrap();
+    let key_map: KeyMap = toml::from_str(r#"f3 = "toggle_navigation_help""#).unwrap();
     tui.load_key_map(&key_map);
     tui.new_server_tab("irc.example.org", None);
     tui.next_tab();
@@ -669,8 +669,8 @@ fn target_navigation_is_suppressed_while_composing() {
     for key in [
         Key::Ctrl('n'),
         Key::Ctrl('p'),
-        Key::AltArrow(Arrow::Left),
-        Key::AltArrow(Arrow::Right),
+        Key::ShiftArrow(Arrow::Left),
+        Key::ShiftArrow(Arrow::Right),
         Key::AltChar('1'),
     ] {
         tui.handle_input_event(Event::Key(key));

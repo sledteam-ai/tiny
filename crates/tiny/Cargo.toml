@@ -25,8 +25,8 @@ libtiny_tui = { path = "../libtiny_tui", default-features = false }
 libtiny_wire.workspace = true
 log.workspace = true
 serde = { workspace = true, features = ["derive"] }
-serde_json = "1.0"
-yaml_serde.workspace = true
+serde_json = { version = "1.0", features = ["preserve_order"] }
+toml.workspace = true
 shell-words = "1.1.0"
 shellexpand = "3.1.2"
 time = { workspace = true, features = ["formatting", "large-dates", "macros", "parsing"] }

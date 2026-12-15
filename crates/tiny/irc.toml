@@ -1,0 +1,7 @@
+# Choose "light" or "dark". The theme supplies the default palette for [colors].
+theme = "dark"
+
+[key_map]
+f2 = "toggle_navigation_help"
+shift_right = "tab_next"
+shift_left = "tab_prev"

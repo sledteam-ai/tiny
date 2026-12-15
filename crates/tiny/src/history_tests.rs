@@ -144,7 +144,7 @@ impl Fixture {
             .to_owned();
         assert_eq!(
             self.until(|_| true).await,
-            format!("USER {nick} 8 * :Tiny test")
+            format!("USER {nick} 8 * :Sledteam")
         );
         let request = self.until(|_| true).await;
         let caps = request.strip_prefix("CAP REQ :").unwrap();

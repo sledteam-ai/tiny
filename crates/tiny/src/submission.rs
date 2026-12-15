@@ -61,7 +61,7 @@ fn send_composition(
                 for line in &lines {
                     if ui.is_managed_server(src.serv_name()) && raw_nick_command(line) {
                         ui.add_client_err_msg(
-                            "Tiny chooses a nickname for each managed Vocal connection",
+                            "Sledteam assigns a nickname to each managed connection",
                             &MsgTarget::CurrentTab,
                         );
                     } else {

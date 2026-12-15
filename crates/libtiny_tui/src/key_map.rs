@@ -1,14 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Display};
 
 use serde::de::{MapAccess, Unexpected, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use term_input::{Arrow, FKey, Key};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct KeyMap(HashMap<Key, KeyAction>);
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum KeyAction {
     Cancel,
@@ -56,11 +56,6 @@ pub(crate) enum KeyAction {
     InputMoveWordRight,
 }
 
-// Keep Tiny's existing map syntax for actions with arguments.
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct ConfiguredKeyAction(#[serde(with = "yaml_serde::with::singleton_map")] KeyAction);
-
 impl Default for KeyMap {
     fn default() -> Self {
         let map = [
@@ -69,8 +64,8 @@ impl Default for KeyMap {
             (Key::Ctrl('s'), KeyAction::ComposerSend),
             (Key::Ctrl('n'), KeyAction::TabNext),
             (Key::Ctrl('p'), KeyAction::TabPrev),
-            (Key::AltArrow(Arrow::Left), KeyAction::TabMoveLeft),
-            (Key::AltArrow(Arrow::Right), KeyAction::TabMoveRight),
+            (Key::ShiftArrow(Arrow::Left), KeyAction::TabPrev),
+            (Key::ShiftArrow(Arrow::Right), KeyAction::TabNext),
             (Key::AltArrow(Arrow::Up), KeyAction::MessagesScrollChunkUp),
             (
                 Key::AltArrow(Arrow::Down),
@@ -140,7 +135,7 @@ impl<'de> Deserialize<'de> for KeyMap {
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
                 write!(
                     formatter,
-                    "a map of key bindings. ex. 'ctrl_a: input_move_curs_start'"
+                    "a map of key bindings. ex. `ctrl_a = \"input_move_curs_start\"`"
                 )?;
                 write!(formatter, "defaults:\n{}", KeyMap::default())
             }
@@ -150,8 +145,8 @@ impl<'de> Deserialize<'de> for KeyMap {
                 A: MapAccess<'de>,
             {
                 let mut key_map = HashMap::new();
-                while let Some((key, action)) = map.next_entry::<MappedKey, ConfiguredKeyAction>()? {
-                    key_map.insert(key.0, action.0);
+                while let Some((key, action)) = map.next_entry::<MappedKey, KeyAction>()? {
+                    key_map.insert(key.0, action);
                 }
                 Ok(KeyMap(key_map))
             }
@@ -310,51 +305,6 @@ fn parse_f_key(s: &str) -> Option<FKey> {
 // Display implementations, used in error messages.
 //
 
-impl Display for KeyAction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            KeyAction::Cancel => "cancel",
-            KeyAction::Disable => "disable",
-            KeyAction::Exit => "exit",
-            KeyAction::ToggleNavigationHelp => "toggle_navigation_help",
-            KeyAction::OpenComposer => "open_composer",
-            KeyAction::ComposerSend => "composer_send",
-            KeyAction::InputFocusToggle => "input_focus_toggle",
-            KeyAction::TabNext => "tab_next",
-            KeyAction::TabPrev => "tab_prev",
-            KeyAction::TabMoveLeft => "tab_move_left",
-            KeyAction::TabMoveRight => "tab_move_right",
-            KeyAction::TabGoto(c) => return writeln!(f, "tab_goto: {c}"),
-            KeyAction::MessagesPageUp => "messages_page_up",
-            KeyAction::MessagesPageDown => "messages_page_down",
-            KeyAction::MessagesScrollUp => "messages_scroll_up",
-            KeyAction::MessagesScrollDown => "messages_scroll_down",
-            KeyAction::MessagesScrollChunkUp => "messages_scroll_chunk_up",
-            KeyAction::MessagesScrollChunkDown => "messages_scroll_chunk_down",
-            KeyAction::MessagesScrollTop => "messages_scroll_top",
-            KeyAction::MessagesScrollBottom => "messages_scroll_bottom",
-            KeyAction::Input(c) => return writeln!(f, "input_{c}"),
-            KeyAction::Command(string) => return writeln!(f, "command_{string}"),
-            KeyAction::InputAutoComplete => "input_auto_complete",
-            KeyAction::InputNextEntry => "input_next_entry",
-            KeyAction::InputPrevEntry => "input_prev_entry",
-            KeyAction::InputSend => "input_send",
-            KeyAction::InputDeletePrevChar => "input_delete_prev_char",
-            KeyAction::InputDeleteNextChar => "input_delete_next_char",
-            KeyAction::InputDeleteToStart => "input_delete_to_start",
-            KeyAction::InputDeleteToEnd => "input_delete_to_end",
-            KeyAction::InputDeletePrevWord => "input_delete_prev_word",
-            KeyAction::InputMoveCursEnd => "input_move_curs_end",
-            KeyAction::InputMoveCursStart => "input_move_curs_start",
-            KeyAction::InputMoveCursLeft => "input_move_curs_left",
-            KeyAction::InputMoveCursRight => "input_move_curs_right",
-            KeyAction::InputMoveWordLeft => "input_move_word_left",
-            KeyAction::InputMoveWordRight => "input_move_word_right",
-        };
-        writeln!(f, "{s}")
-    }
-}
-
 struct KeyDisplay(Key);
 
 struct ArrowDisplay(Arrow);
@@ -431,67 +381,44 @@ impl Display for KeyDisplay {
 
 impl Display for KeyMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (key, action) in self.0.iter() {
-            if let KeyAction::TabGoto(_) = action {
-                writeln!(f, "{}:", KeyDisplay(*key))?;
-                writeln!(f, "  {action}")?;
-            } else {
-                writeln!(f, "{}: {}", KeyDisplay(*key), action)?;
-            }
-        }
-        Ok(())
+        let bindings: BTreeMap<_, _> = self
+            .0
+            .iter()
+            .map(|(&key, action)| (KeyDisplay(key).to_string(), action))
+            .collect();
+        f.write_str(&toml::to_string(&bindings).map_err(|_| fmt::Error)?)
     }
 }
 
 #[test]
 fn deser_key() {
-    let s = "alt_p";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::AltChar('p'), key.0);
-    let s = "alt_è";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::AltChar('è'), key.0);
-    let s = "alt__";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::AltChar('_'), key.0);
-    let s = "ctrl_/";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::Ctrl('/'), key.0);
-    let s = "ctrl_f2";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::CtrlF(FKey::F2), key.0);
-    let s = "alt_f2";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::AltF(FKey::F2), key.0);
-    let s = "shift_f2";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::ShiftF(FKey::F2), key.0);
-    let s = "shift_left";
-    let key: MappedKey = yaml_serde::from_str(s).unwrap();
-    assert_eq!(Key::ShiftArrow(Arrow::Left), key.0);
-}
-
-#[test]
-fn deser_key_action_goto_tab() {
-    let s = "tab_goto: 1";
-    let ConfiguredKeyAction(a) = yaml_serde::from_str(s).unwrap();
-    assert_eq!(KeyAction::TabGoto('1'), a);
+    let bindings = [
+        ("alt_p", Key::AltChar('p')),
+        ("alt_è", Key::AltChar('è')),
+        ("alt__", Key::AltChar('_')),
+        ("ctrl_/", Key::Ctrl('/')),
+        ("ctrl_f2", Key::CtrlF(FKey::F2)),
+        ("alt_f2", Key::AltF(FKey::F2)),
+        ("shift_f2", Key::ShiftF(FKey::F2)),
+        ("shift_left", Key::ShiftArrow(Arrow::Left)),
+        ("enter", Key::Char('\r')),
+        ("ctrl_enter", Key::CtrlEnter),
+    ];
+    for (name, key) in bindings {
+        let map: KeyMap = toml::from_str(&format!(r#""{name}" = "disable""#)).unwrap();
+        assert_eq!(map.get(&key), Some(KeyAction::Disable));
+    }
 }
 
 #[test]
 fn deser_keymap() {
     let s = r#"
-    ctrl_a: input_move_curs_start
-    ctrl_e:
-      tab_goto: 1
-    a:
-      input: b
-    b:
-      command: clear
-    mouse_wheel_up:
-      command: messages_scroll_up
-    mouse_wheel_down:
-      command: messages_scroll_down
+    ctrl_a = "input_move_curs_start"
+    ctrl_e = { tab_goto = "1" }
+    a = { input = "b" }
+    b = { command = "clear" }
+    mouse_wheel_up = { command = "messages_scroll_up" }
+    mouse_wheel_down = { command = "messages_scroll_down" }
     "#;
     let mut expect: HashMap<Key, KeyAction> = HashMap::new();
 
@@ -508,7 +435,7 @@ fn deser_keymap() {
         KeyAction::Command("messages_scroll_down".to_string()),
     );
 
-    let key_map: KeyMap = yaml_serde::from_str(s).unwrap();
+    let key_map: KeyMap = toml::from_str(s).unwrap();
     assert_eq!(KeyMap(expect), key_map);
 }
 
@@ -517,20 +444,22 @@ fn deser_defaults() {
     // Check that the defaults we show in errors can be parsed.
     let defaults = KeyMap::default();
     let defaults_str = defaults.to_string();
-    let defaults_deser: KeyMap = yaml_serde::from_str(&defaults_str).unwrap();
+    let defaults_deser: KeyMap = toml::from_str(&defaults_str).unwrap();
     assert_eq!(defaults, defaults_deser);
 }
 
 #[test]
-fn default_alt_arrow_bindings_preserve_tab_movement_and_add_scrollback() {
+fn default_arrow_bindings_navigate_channels_and_scroll_messages() {
     let keys = KeyMap::default();
+    assert_eq!(keys.get(&Key::AltArrow(Arrow::Left)), None);
+    assert_eq!(keys.get(&Key::AltArrow(Arrow::Right)), None);
     assert_eq!(
-        keys.get(&Key::AltArrow(Arrow::Left)),
-        Some(KeyAction::TabMoveLeft)
+        keys.get(&Key::ShiftArrow(Arrow::Left)),
+        Some(KeyAction::TabPrev)
     );
     assert_eq!(
-        keys.get(&Key::AltArrow(Arrow::Right)),
-        Some(KeyAction::TabMoveRight)
+        keys.get(&Key::ShiftArrow(Arrow::Right)),
+        Some(KeyAction::TabNext)
     );
     assert_eq!(
         keys.get(&Key::AltArrow(Arrow::Up)),
@@ -557,9 +486,11 @@ fn default_composer_and_navigation_help_bindings() {
 #[test]
 fn navigation_help_binding_can_be_remapped() {
     let mut keys = KeyMap::default();
-    let custom: KeyMap = yaml_serde::from_str(
+    let custom: KeyMap = toml::from_str(
         r#"
-        f3: toggle_navigation_help
+        f3 = "toggle_navigation_help"
+        shift_right = "disable"
+        alt_right = "tab_move_right"
         "#,
     )
     .unwrap();
@@ -570,19 +501,18 @@ fn navigation_help_binding_can_be_remapped() {
         keys.get(&Key::FKey(FKey::F3)),
         Some(KeyAction::ToggleNavigationHelp)
     );
-}
-
-#[test]
-fn deser_enter() {
-    let key: MappedKey = yaml_serde::from_str("enter").unwrap();
-    assert_eq!(key.0, Key::Char('\r'));
-
-    let key: MappedKey = yaml_serde::from_str("ctrl_enter").unwrap();
-    assert_eq!(key.0, Key::CtrlEnter);
+    assert_eq!(
+        keys.get(&Key::ShiftArrow(Arrow::Right)),
+        Some(KeyAction::Disable)
+    );
+    assert_eq!(
+        keys.get(&Key::AltArrow(Arrow::Right)),
+        Some(KeyAction::TabMoveRight)
+    );
 }
 
 #[test]
 fn old_editor_action_name_opens_composer() {
-    let action: KeyAction = yaml_serde::from_str("run_editor").unwrap();
-    assert_eq!(action, KeyAction::OpenComposer);
+    let map: KeyMap = toml::from_str(r#"f4 = "run_editor""#).unwrap();
+    assert_eq!(map.get(&Key::FKey(FKey::F4)), Some(KeyAction::OpenComposer));
 }

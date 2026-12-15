@@ -41,7 +41,7 @@ fn run_bench() {
     let local = tokio::task::LocalSet::new();
 
     local.block_on(&runtime, async move {
-        let (tui, _) = TUI::run(PathBuf::from("../tiny/config.yml"));
+        let (tui, _) = TUI::run(PathBuf::from("../tiny/irc.toml"));
         tui.draw();
         bench_task(tui, lines).await;
     });

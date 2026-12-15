@@ -9,11 +9,11 @@ use crate::line_split::LineDataCache;
 use crate::termbox::print_chars;
 
 const NAVIGATION: &[&str] = &[
-    "=============",
+    "Default shortcuts",
     "",
     "Tab             open/send prompt composer",
-    "Alt+Left        previous tab",
-    "Alt+Right       next tab",
+    "Shift+Left      previous Channel",
+    "Shift+Right     next Channel",
     "",
     "Alt+Up          scroll chat up",
     "Alt+Down        scroll chat down",
@@ -221,7 +221,7 @@ mod tests {
 
     fn managed_tui(width: u16, height: u16) -> TUI {
         let mut tui = TUI::new_test(width, height);
-        let bindings: KeyMap = yaml_serde::from_str("f2: toggle_navigation_help").unwrap();
+        let bindings: KeyMap = toml::from_str(r#"f2 = "toggle_navigation_help""#).unwrap();
         tui.load_key_map(&bindings);
         tui
     }

@@ -184,7 +184,7 @@ fn nick(args: CmdArgs) {
         if let Some(client) = find_client(clients, src.serv_name()) {
             if ui.is_managed_server(src.serv_name()) {
                 ui.add_client_err_msg(
-                    "Tiny chooses a nickname for each managed Vocal connection",
+                    "Sledteam assigns a nickname to each managed connection",
                     &MsgTarget::CurrentTab,
                 );
             } else {

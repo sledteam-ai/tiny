@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use libtiny_common::{MsgSource, MsgTarget};
 use serde::Deserialize;
-use yaml_serde::Value;
+use serde_json::Value;
 
 use super::{Outcome, Response};
 use crate::{
@@ -156,12 +156,12 @@ pub(super) fn interpret(
 }
 
 fn field<T: serde::de::DeserializeOwned>(data: Option<&Value>, name: &str) -> Option<T> {
-    yaml_serde::from_value(data?.get(name)?.clone()).ok()
+    serde_json::from_value(data?.get(name)?.clone()).ok()
 }
 
 fn show_position(value: Option<&Value>, lines: &mut Vec<String>) -> Option<Position> {
     let value = value?;
-    let position = yaml_serde::from_value::<Position>(value.clone())
+    let position = serde_json::from_value::<Position>(value.clone())
         .ok()
         .filter(|position| {
             is_canonical_ulid(&position.expedition_id) && is_canonical_ulid(&position.trail_id)

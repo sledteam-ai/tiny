@@ -90,80 +90,42 @@ tiny is tested on Linux and OSX.
 
 ## Configuration
 
-tiny looks for these places for a config file:
+Sledteam stores IRC preferences in `settings/irc.toml` under its configuration
+root. The client accepts `--config <path>` to select a file. If the selected file
+is absent, the client creates a default settings file and exits.
 
-- On Linux: `$XDG_CONFIG_HOME/tiny/config.yml`, on macOS:
-  `$HOME/Library/Application Support/tiny/config.yml`
-- (when not found) `$HOME/.config/tiny/config.yml`
-- (when not found, deprecated) `$HOME/.tinyrc.yml`
+The dark theme is the default. Set `theme = "light"` for the light palette.
+A `[colors]` table can override individual styles.
 
-When a config file is not found in one of these locations tiny creates one in
-the first path above with defaults and exits, printing path to the config file.
-Edit that file before re-running tiny to change the defaults.
+```toml
+theme = "light"
 
-Tiny provides two complete 256-color palettes, selected with `theme: dark` or
-`theme: light`. The theme defaults to `dark` when omitted. Custom `colors:`
-entries are applied on top of the selected theme, so a config can override only
-the palette fields it needs:
-
-```yaml
-# Available themes: light or dark
-theme: dark
-
-colors:
-  timestamp:
-    fg: gray
-    bg: black
+[colors.timestamp]
+fg = "gray"
+bg = "black"
 ```
 
-Any theme name other than `dark` or `light` is a configuration error. See the
-generated config for the accepted color names and text attributes.
+For an additional IRC connection, add a `[[servers]]` entry. Optional settings
+include TLS, autojoin, nicknames, real name, and authentication. Password fields
+accept either a string or a table with a `command` string. The client runs the
+command and uses its last output line as the password.
 
-**A note on nick identification:** Some IRC servers such as ircd-seven (used by
-Freenode) and InspIRCd (used by Mozilla) support identification via the `PASS`
-command. This way of identification (rather than sending a message to a service
-like `NickServ`) is better when some of the channels that you automatically
-join require identification. To use this method enter your nick password to the
-`pass` field in servers.
+```toml
+[[servers]]
+addr = "irc.example.org"
+port = 6697
+tls = true
+nicks = ["my_nick", "my_fallback_nick"]
+realname = "My Name"
+join = ["#example"]
 
-### Using external commands for passwords
-
-When a password field in the config file is a map with a `command` key, the
-value is used as the shell command to run to get the password.
-
-For example, in this config:
-
-```yaml
-sasl:
-  username: osa1
-  password:
-    command: 'pass show "my irc password"'
+[servers.sasl]
+username = "my_nick"
+password = { command = 'pass show "my irc password"' }
 ```
 
-tiny runs the `pass ...` command and uses last line printed by the command as
-the password.
-
-## Command line arguments
-
-By default (i.e. when no command line arguments passed) tiny connects to all
-servers listed in the config. tiny considers command line arguments as patterns
-to be matched in server addresses, so you can pass command line arguments to
-connect to only a subset of servers specified in the config. For example, in
-this config:
-
-```yaml
-servers:
-    - addr: irc.libera.chat
-      ...
-
-    - addr: irc.gnome.org
-      ...
-```
-
-By default tiny connects to both servers. You can connect to only the first
-server by passing `libera` as a command line argument.
-
-You can use `--config <path>` to specify your config file location.
+Positional arguments select configured servers by substring of the address. With
+no positional arguments, all servers eligible for autoconnect are opened.
 
 ### Sending compositions
 
@@ -175,10 +137,9 @@ Ordinary IRC sessions retain separate-PRIVMSG fallback when a batch cannot be se
 
 ### Sledteam launch sessions
 
-Sled starts Tiny with `--sledteam-session <JSON>` and `--sledteam-vocal <HOST:PORT>`.
-The session supplies canonical channels and their labels, the musher's nickname,
-and participant labels for this Vocal connection. Tiny registers that nickname
-without fallback. The musher's label is their configured username.
+Sled supplies the Vocal endpoint, startup Channels and participant labels at
+launch. The IRC client registers a unique nickname for each managed connection.
+The musher's display label comes from their configured username.
 
 Launch channels use `#<ULID>` for routing. The Expedition appears as `camp`,
 and Trail and Span tabs show their supplied names. Conversation and queries
@@ -186,14 +147,15 @@ show participant labels. Use `/msg` or a channel addressing prefix with a unique
 label. Use `/names` to inspect canonical nicknames when labels are shared.
 Nickname completion inserts the transport nickname.
 
-For conversational terrain and managed direct messages, Tiny restores a
+For conversational terrain and managed direct messages, the client restores a
 composition to the composer when the negotiated multiline capability or limits
 cannot carry it intact. Use `C-s` to retry after editing.
 
 ## Key bindings
 
-Key bindings can be configured in the config file, see the [wiki
-page][key-bindings-wiki] for details.
+Override shortcuts in `[key_map]` in `settings/irc.toml`. Use `"disable"` to
+unbind a shortcut. Actions with arguments use inline tables, for example
+`alt_1 = { tab_goto = "1" }`.
 
 Default key bindings:
 
@@ -207,7 +169,7 @@ Default key bindings:
 
 - `page up`/`page down`, `shift-up`/`shift-down`, or `C-u`/`C-d` to scroll
 
-- `C-n`/`C-p` next/previous tab
+- Shift+Left/Right selects the previous/next Channel. Ctrl+P/N does the same.
 
 - `C-c enter` quit (asks for confirmation)
 
@@ -217,12 +179,8 @@ Default key bindings:
 
 - `alt-0` switch to last tab
 
-- `alt-left/right` move tab to left/right
-
 - `Tab` switch focus between the single-line input and multiline composer
 - `C-s` send the multiline composer (`Enter` adds a line)
-
-[key-bindings-wiki]: https://github.com/osa1/tiny/wiki/Configuring-key-bindings
 
 ## Commands
 
@@ -235,17 +193,16 @@ Commands start with `/` character.
   Press F2 to open navigation help from command help or from a conversation
   using Sledteam’s key bindings. Press Esc to close either window and return to
   the conversation.
-- `/??` prints the extended Tiny, IRC and Sledteam command reference.
+- `/??` prints the extended IRC and Sledteam command reference.
 
 - `/msg <nick> <message>`: Send a message to a user. Creates a new tab.
 
 - `/join <channel>`: Join to a channel
 
 - `/connect <hostname>:<port>`: Connect to a server. Uses `defaults` in the
-  config file for nick, realname, hostname and auto cmds.
+  config file for the nickname, real name, startup Channels, and TLS.
 
-- `/connect`: Reconnect to the current server. Use if you don't want to wait
-  tiny to reconnect automatically after a connectivity problem.
+- `/connect`: Reconnect to the current server.
 
 - `/away <msg>`: Set away status
 

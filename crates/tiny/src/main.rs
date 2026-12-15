@@ -61,12 +61,18 @@ fn main() {
         println!("The config path is a directory.");
         ::std::process::exit(1);
     } else if !config_path.is_file() {
-        config::generate_default_config(&config_path);
+        if let Err(error) = config::generate_default_config(&config_path) {
+            eprintln!(
+                "Can't create IRC settings at {}: {error}",
+                config_path.display()
+            );
+            exit(1);
+        }
     } else {
         match config::parse_config(&config_path) {
-            Err(yaml_err) => {
+            Err(error) => {
                 println!("Can't parse config file:");
-                println!("{yaml_err}");
+                println!("{error}");
                 exit(1);
             }
             Ok(mut config) => {
@@ -104,9 +110,7 @@ fn main() {
 
                 let managed = match (sledteam_vocal, sledteam_session) {
                     (Some(endpoint), Some(session)) => {
-                        if let Err(error) =
-                            configure_managed_server(&mut servers, &defaults, &endpoint)
-                        {
+                        if let Err(error) = configure_managed_server(&mut servers, &endpoint) {
                             eprintln!("{error}");
                             exit(1);
                         }
@@ -136,7 +140,6 @@ fn main() {
 
 fn configure_managed_server(
     servers: &mut Vec<config::Server<String>>,
-    defaults: &config::Defaults,
     endpoint: &cli::VocalEndpoint,
 ) -> Result<(), String> {
     let index = servers
@@ -152,7 +155,7 @@ fn configure_managed_server(
             && (server.addr == endpoint.host || server.alias.as_deref() == Some("Sledteam"))
     }) {
         return Err(format!(
-            "Tiny has conflicting server entries for the managed Vocal host {}",
+            "IRC settings have conflicting server entries for the managed Vocal host {}",
             endpoint.host
         ));
     }
@@ -170,8 +173,8 @@ fn configure_managed_server(
             pass: None,
             autoconnect: true,
             user: None,
-            realname: defaults.realname.clone(),
-            nicks: defaults.nicks.clone(),
+            realname: config::DEFAULT_REALNAME.into(),
+            nicks: vec![config::DEFAULT_NICK.into()],
             join: Vec::new(),
             nickserv_ident: None,
             sasl_auth: None,

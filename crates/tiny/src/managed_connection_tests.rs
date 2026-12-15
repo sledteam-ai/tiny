@@ -27,7 +27,7 @@ fn server_info(listener: &TcpListener) -> ServerInfo {
         port: listener.local_addr().unwrap().port(),
         tls: false,
         pass: None,
-        user: None,
+        user: Some("configured-user".into()),
         realname: "Tiny test".into(),
         nicks: vec!["ordinary-nick".into()],
         auto_join: vec![ChanNameRef::new(A).to_owned()],
@@ -38,7 +38,7 @@ fn server_info(listener: &TcpListener) -> ServerInfo {
 
 fn assert_connection_nick(nick: &str) {
     assert!(nick.len() <= 32);
-    let id = nick.strip_prefix("tiny-").unwrap();
+    let id = nick.strip_prefix("sled-").unwrap();
     assert!(crate::sledteam_session::is_canonical_ulid(id));
 }
 
@@ -85,13 +85,9 @@ fn managed_registration_rejects_missing_refused_and_unacknowledged_capabilities(
                 let nick = lines.next_line().await.unwrap().unwrap();
                 let nick = nick.strip_prefix("NICK ").unwrap();
                 assert_connection_nick(nick);
-                assert!(
-                    lines
-                        .next_line()
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .starts_with("USER ")
+                assert_eq!(
+                    lines.next_line().await.unwrap().unwrap(),
+                    format!("USER {nick} 8 * :Sledteam")
                 );
                 assert_eq!(
                     lines.next_line().await.unwrap().unwrap(),

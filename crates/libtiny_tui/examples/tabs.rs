@@ -18,7 +18,7 @@ fn main() {
     let local = tokio::task::LocalSet::new();
 
     local.block_on(&runtime, async move {
-        let (tui, rcv_ev) = TUI::run(PathBuf::from("../tiny/config.yml"));
+        let (tui, rcv_ev) = TUI::run(PathBuf::from("../tiny/irc.toml"));
 
         for serv_idx in 0..10 {
             let server = format!("server_{serv_idx}");

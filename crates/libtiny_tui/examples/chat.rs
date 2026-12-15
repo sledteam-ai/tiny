@@ -29,7 +29,7 @@ fn main() {
     let local = tokio::task::LocalSet::new();
 
     local.block_on(&runtime, async move {
-        let (tui, rcv_ev) = TUI::run(PathBuf::from("../tiny/config.yml"));
+        let (tui, rcv_ev) = TUI::run(PathBuf::from("../tiny/irc.toml"));
         tui.new_server_tab("debug", None);
         tui.new_chan_tab("debug", ChanNameRef::new("chan"));
         tui.set_topic(

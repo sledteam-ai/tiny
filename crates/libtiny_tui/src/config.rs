@@ -39,7 +39,9 @@ pub(crate) enum Theme {
 
 #[derive(Debug, Default, Deserialize)]
 struct RawConfig {
+    #[serde(default)]
     servers: Vec<Server>,
+    #[serde(default)]
     defaults: Defaults,
     #[serde(default)]
     theme: Theme,
@@ -89,6 +91,7 @@ impl Default for Config {
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 pub(crate) struct Server {
     pub(crate) addr: String,
+    #[serde(default)]
     pub(crate) join: Vec<Chan>,
     #[serde(flatten)]
     pub(crate) config: TabConfig,
@@ -626,13 +629,7 @@ impl<'de> Deserialize<'de> for Style {
     }
 }
 
-pub(crate) fn parse_config(config_path: &Path) -> Result<Config, yaml_serde::Error> {
-    let contents = std::fs::read_to_string(config_path).map_err(|err| {
-        <yaml_serde::Error as de::Error>::custom(format!(
-            "Can't read config file '{}': {}",
-            config_path.to_string_lossy(),
-            err
-        ))
-    })?;
-    yaml_serde::from_str(&contents)
+pub(crate) fn parse_config(config_path: &Path) -> Result<Config, Box<dyn std::error::Error>> {
+    let contents = std::fs::read_to_string(config_path)?;
+    Ok(toml::from_str(&contents)?)
 }

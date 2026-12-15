@@ -3,13 +3,13 @@ use libtiny_common::{ChanName, ChanNameRef};
 use crate::config::*;
 use crate::notifier::Notifier;
 
-fn config_with(extra: &str) -> Result<Config, yaml_serde::Error> {
-    yaml_serde::from_str(&format!("servers: []\ndefaults: {{}}\n{extra}"))
+fn config_with(extra: &str) -> Result<Config, toml::de::Error> {
+    toml::from_str(extra)
 }
 
 #[test]
 fn dark_theme_resolves_to_complete_dark_palette() {
-    let config = config_with("theme: dark\n").expect("dark theme should parse");
+    let config = config_with(r#"theme = "dark""#).expect("dark theme should parse");
 
     assert_eq!(config.colors, Colors::dark());
     assert_eq!(config.colors.user_msg, Style { fg: 252, bg: 234 });
@@ -20,7 +20,7 @@ fn dark_theme_resolves_to_complete_dark_palette() {
 
 #[test]
 fn light_theme_resolves_to_complete_light_palette() {
-    let config = config_with("theme: light\n").expect("light theme should parse");
+    let config = config_with(r#"theme = "light""#).expect("light theme should parse");
 
     assert_eq!(config.colors, Colors::light());
     assert_eq!(config.colors.clear, Style { fg: 233, bg: 230 });
@@ -41,7 +41,7 @@ fn omitted_theme_defaults_to_dark() {
 
 #[test]
 fn invalid_theme_has_a_clear_config_error() {
-    let error = config_with("theme: dusk\n").expect_err("unknown theme should fail");
+    let error = config_with(r#"theme = "dusk""#).expect_err("unknown theme should fail");
     let message = error.to_string();
 
     assert!(message.contains("unknown variant `dusk`"), "{message}");
@@ -50,8 +50,15 @@ fn invalid_theme_has_a_clear_config_error() {
 
 #[test]
 fn colors_override_the_selected_theme() {
-    let config = config_with("theme: light\ncolors:\n  timestamp:\n    fg: red\n    bg: white\n")
-        .expect("color override should parse");
+    let config = config_with(
+        r#"
+theme = "light"
+[colors.timestamp]
+fg = "red"
+bg = "white"
+"#,
+    )
+    .expect("color override should parse");
 
     assert_eq!(config.colors.timestamp, Style { fg: 9, bg: 15 });
     assert_eq!(config.colors.user_msg, Colors::light().user_msg);
@@ -60,22 +67,21 @@ fn colors_override_the_selected_theme() {
 #[test]
 fn parsing_tab_configs() {
     let config_str = r##"
-        servers:
-          - addr: "server"
-            join: 
-              - name: "#tiny"
-                ignore: true
-                notify: "messages"
-            notify: "mentions"
-          - addr: "server2"
-            join:
-              - "#tiny2" 
-            ignore: true
-        defaults:
-            ignore: false
-            notify: off
+        [[servers]]
+        addr = "server"
+        join = [{ name = "#tiny", ignore = true, notify = "messages" }]
+        notify = "mentions"
+
+        [[servers]]
+        addr = "server2"
+        join = ["#tiny2"]
+        ignore = true
+
+        [defaults]
+        ignore = false
+        notify = "off"
         "##;
-    let config: Config = yaml_serde::from_str(config_str).expect("parsed config");
+    let config: Config = toml::from_str(config_str).expect("parsed config");
     let tab_configs: TabConfigs = (&config).into();
     let expected = Config {
         servers: vec![

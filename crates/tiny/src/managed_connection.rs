@@ -3,7 +3,9 @@
 use libtiny_client::{Client, Event, ServerInfo};
 use tokio::sync::mpsc;
 
-pub(crate) fn connect(server: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
+pub(crate) fn connect(mut server: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
+    server.realname = crate::config::DEFAULT_REALNAME.into();
+    server.user = None;
     Client::new_with_registration(
         server,
         connection_nick,
@@ -12,5 +14,5 @@ pub(crate) fn connect(server: ServerInfo) -> (Client, mpsc::Receiver<Event>) {
 }
 
 fn connection_nick() -> String {
-    format!("tiny-{}", ulid::Ulid::new())
+    format!("sled-{}", ulid::Ulid::new())
 }

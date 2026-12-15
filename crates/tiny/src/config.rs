@@ -4,8 +4,7 @@ use serde::{Deserialize, Deserializer};
 use shellexpand::LookupError;
 use std::env::VarError;
 use std::fs;
-use std::fs::File;
-use std::io::{Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -71,15 +70,16 @@ pub(crate) struct Server<P> {
     pub(crate) user: Option<String>,
 
     /// Real name to be used in connection registration
-    #[serde(deserialize_with = "deser_trimmed_str")]
+    #[serde(default = "default_realname", deserialize_with = "deser_trimmed_str")]
     pub(crate) realname: String,
 
     /// Nicks to try when connecting to this server. tiny tries these sequentially, and starts
     /// adding trailing underscores to the last one if none of the nicks are available.
-    #[serde(deserialize_with = "deser_trimmed_str_vec")]
+    #[serde(default = "default_nicks", deserialize_with = "deser_trimmed_str_vec")]
     pub(crate) nicks: Vec<String>,
 
     /// Channels to automatically join.
+    #[serde(default)]
     pub(crate) join: Vec<Chan>,
 
     /// NickServ identification password. Used on connecting to the server and nick change.
@@ -97,9 +97,9 @@ fn default_true() -> bool {
 /// Similar to `Server`, but used when connecting via the `/connect` command.
 #[derive(Clone, Deserialize)]
 pub(crate) struct Defaults {
-    #[serde(deserialize_with = "deser_trimmed_str_vec")]
+    #[serde(default = "default_nicks", deserialize_with = "deser_trimmed_str_vec")]
     pub(crate) nicks: Vec<String>,
-    #[serde(deserialize_with = "deser_trimmed_str")]
+    #[serde(default = "default_realname", deserialize_with = "deser_trimmed_str")]
     pub(crate) realname: String,
     #[serde(default)]
     pub(crate) join: Vec<String>,
@@ -107,9 +107,34 @@ pub(crate) struct Defaults {
     pub(crate) tls: bool,
 }
 
+impl Default for Defaults {
+    fn default() -> Self {
+        Self {
+            nicks: default_nicks(),
+            realname: default_realname(),
+            join: Vec::new(),
+            tls: false,
+        }
+    }
+}
+
+pub(crate) const DEFAULT_NICK: &str = "sledteam";
+pub(crate) const DEFAULT_REALNAME: &str = "Sledteam";
+
+fn default_nicks() -> Vec<String> {
+    vec![DEFAULT_NICK.into()]
+}
+
+fn default_realname() -> String {
+    DEFAULT_REALNAME.into()
+}
+
 #[derive(Deserialize)]
+#[serde(bound(deserialize = "P: Deserialize<'de>"))]
 pub(crate) struct Config<P> {
+    #[serde(default)]
     pub(crate) servers: Vec<Server<P>>,
+    #[serde(default)]
     pub(crate) defaults: Defaults,
     pub(crate) log_dir: Option<PathBuf>,
 }
@@ -156,22 +181,21 @@ impl<'de> Deserialize<'de> for PassOrCmd {
         D: serde::Deserializer<'de>,
     {
         use serde::de::Error;
-        use yaml_serde::Value;
 
-        match Value::deserialize(deserializer)? {
-            Value::String(str) => Ok(PassOrCmd::Pass(str)),
-            Value::Mapping(map) => match map.get(&Value::String("command".to_owned())) {
-                Some(Value::String(cmd)) => match shell_words::split(cmd) {
-                    Ok(cmd_parts) => Ok(PassOrCmd::Cmd(cmd_parts)),
-                    Err(err) => Err(D::Error::custom(format!(
-                        "Unable to parse password field: {err}"
-                    ))),
-                },
-                _ => Err(D::Error::custom(
-                    "Expected a 'cmd' key in password map with string value",
-                )),
-            },
-            _ => Err(D::Error::custom("Password field must be a string or map")),
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Password {
+            Literal(String),
+            Command { command: String },
+        }
+
+        match Password::deserialize(deserializer)? {
+            Password::Literal(password) => Ok(Self::Pass(password)),
+            Password::Command { command } => {
+                shell_words::split(&command).map(Self::Cmd).map_err(|err| {
+                    D::Error::custom(format!("Unable to parse password command: {err}"))
+                })
+            }
         }
     }
 }
@@ -431,97 +455,42 @@ fn expand_path(
     Ok(PathBuf::from(expanded.as_ref()))
 }
 
-/// Returns tiny config file path. File may or may not exist.
-///
-/// Places to look: (in priority order)
-///
-/// - $XDG_CONFIG_HOME/tiny/config.yml
-/// - $HOME/.config/tiny/config.yml
-/// - $HOME/.tinyrc.yml (old, for backward compat)
-///
-/// Panics when none of $XDG_CONFIG_HOME or $HOME can be found (using the `dirs` crate).
 pub(crate) fn get_config_path() -> PathBuf {
-    let xdg_config_path = dirs::config_dir().map(|mut xdg_config_home| {
-        xdg_config_home.push("tiny");
-        let _ = fs::create_dir_all(&xdg_config_home);
-        xdg_config_home.push("config.yml");
-        xdg_config_home
-    });
+    dirs::config_dir()
+        .expect("Can't locate the user configuration directory")
+        .join("sledteam/settings/irc.toml")
+}
 
-    let home_config_path = dirs::home_dir().map(|mut home_dir| {
-        home_dir.push(".tinyrc.yml");
-        home_dir
-    });
+pub(crate) fn parse_config(
+    config_path: &Path,
+) -> Result<Config<PassOrCmd>, Box<dyn std::error::Error>> {
+    let contents = fs::read_to_string(config_path)?;
+    Ok(toml::from_str(&contents)?)
+}
 
-    match (xdg_config_path, home_config_path) {
-        (Some(xdg_config_path), _) if xdg_config_path.exists() => xdg_config_path,
-        (_, Some(home_config_path)) if home_config_path.exists() => home_config_path,
-        (Some(xdg_config_path), _) => xdg_config_path,
-        (_, Some(home_config_path)) => home_config_path,
-        (None, None) => {
-            panic!(
-                "Can't read $HOME or $XDG_CONFIG_HOME environment variables,
-                please consider setting at least one of these variables"
-            );
-        }
+pub(crate) fn generate_default_config(config_path: &Path) -> io::Result<()> {
+    if let Some(parent) = config_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
     }
-}
-
-pub(crate) fn parse_config(config_path: &Path) -> Result<Config<PassOrCmd>, yaml_serde::Error> {
-    let contents = {
-        let mut str = String::new();
-        let mut file = File::open(config_path).unwrap();
-        file.read_to_string(&mut str).unwrap();
-        str
-    };
-
-    yaml_serde::from_str(&contents)
-}
-
-pub(crate) fn generate_default_config(config_path: &Path) {
-    if let Some(parent) = config_path.parent() {
-        let _ = ::std::fs::create_dir_all(parent);
-    }
-    let mut file = File::create(config_path).unwrap();
-    file.write_all(get_default_config_yaml().as_bytes())
-        .unwrap();
-    println!(
-        "\
-tiny couldn't find a config file at {config_path:?}, and created a config file with defaults.
-You may want to edit {config_path:?} before re-running tiny."
-    );
-}
-
-fn get_default_config_yaml() -> String {
-    let mut log_dir = dirs::home_dir().unwrap();
-    log_dir.push("tiny_logs");
-    format!(
-        include_str!("../config.yml"),
-        log_dir.as_path().to_str().unwrap()
-    )
+    use std::io::Write;
+    let mut file = fs::File::create_new(config_path)?;
+    file.write_all(include_bytes!("../irc.toml"))?;
+    println!("Created IRC settings at {}", config_path.display());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use libtiny_common::ChanName;
-
     use super::*;
 
     #[test]
     fn parse_default_config() {
-        match yaml_serde::from_str::<Config<String>>(&get_default_config_yaml()) {
-            Err(yaml_err) => {
-                println!("{yaml_err}");
-                panic!();
-            }
-            Ok(Config { servers, .. }) => {
-                assert_eq!(
-                    servers[0].join,
-                    vec![Chan::Name(ChanName::new("#tiny".to_string()))]
-                );
-                assert!(servers[0].tls);
-            }
-        }
+        let config: Config<PassOrCmd> = toml::from_str(include_str!("../irc.toml")).unwrap();
+        assert!(config.servers.is_empty());
+        assert!(config.validate().is_empty());
     }
 
     #[test]
@@ -572,26 +541,37 @@ mod tests {
 
     #[test]
     fn parse_password_field() {
-        let field = "command: my pass cmd";
-        assert_eq!(
-            yaml_serde::from_str::<PassOrCmd>(field).unwrap(),
-            PassOrCmd::Cmd(vec!["my".to_owned(), "pass".to_owned(), "cmd".to_owned()])
-        );
+        let config: Config<PassOrCmd> = toml::from_str(
+            r#"
+            [[servers]]
+            addr = "irc.example.org"
+            port = 6697
+            tls = true
+            pass = "my password"
+            nickserv_ident = { command = "my pass cmd" }
 
-        let field = "my password";
+            [servers.sasl]
+            username = "user"
+            password.command = "pass show 'my password'"
+            "#,
+        )
+        .unwrap();
+        let server = &config.servers[0];
+        assert_eq!(server.pass, Some(PassOrCmd::Pass("my password".into())));
         assert_eq!(
-            yaml_serde::from_str::<PassOrCmd>(field).unwrap(),
-            PassOrCmd::Pass(field.to_string())
+            server.nickserv_ident,
+            Some(PassOrCmd::Cmd(vec![
+                "my".into(),
+                "pass".into(),
+                "cmd".into()
+            ]))
         );
-
-        let field = "command: \"pass show 'my password'\"";
         assert_eq!(
-            yaml_serde::from_str::<PassOrCmd>(field).unwrap(),
-            PassOrCmd::Cmd(vec![
-                "pass".to_string(),
-                "show".to_string(),
-                "my password".to_string()
-            ])
+            server.sasl_auth,
+            Some(SASLAuth::Plain {
+                username: "user".into(),
+                password: PassOrCmd::Cmd(vec!["pass".into(), "show".into(), "my password".into()]),
+            })
         );
     }
 
