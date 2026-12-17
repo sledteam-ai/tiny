@@ -42,7 +42,7 @@ use std::rc::{Rc, Weak};
 
 use time::OffsetDateTime;
 use tokio::select;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
 use tokio_stream::wrappers::{ReceiverStream, SignalStream};
@@ -59,6 +59,8 @@ pub struct TUI {
 
 impl TUI {
     pub fn run(config_path: PathBuf) -> (TUI, mpsc::Receiver<Event>) {
+        // Subscribe before reading the initial PTY size so a startup resize cannot be missed.
+        let resize_signal = signal(SignalKind::window_change());
         let tui = Rc::new(RefCell::new(tui::TUI::new(config_path)));
         let inner = Rc::downgrade(&tui);
 
@@ -68,8 +70,12 @@ impl TUI {
         // For SIGWINCH handler
         let (snd_abort, rcv_abort) = mpsc::channel::<()>(1);
 
-        // Spawn SIGWINCH handler
-        spawn_local(sigwinch_handler(inner.clone(), rcv_abort));
+        match resize_signal {
+            Ok(signal) => {
+                spawn_local(sigwinch_handler(inner.clone(), rcv_abort, signal));
+            }
+            Err(err) => debug!("Can't install SIGWINCH handler: {err:?}"),
+        }
 
         // Spawn input handler task
         let input = Input::new();
@@ -122,16 +128,12 @@ impl TUI {
     }
 }
 
-async fn sigwinch_handler(tui: Weak<RefCell<tui::TUI>>, rcv_abort: mpsc::Receiver<()>) {
-    let stream = match signal(SignalKind::window_change()) {
-        Err(err) => {
-            debug!("Can't install SIGWINCH handler: {err:?}");
-            return;
-        }
-        Ok(stream) => stream,
-    };
-
-    let mut stream_fused = SignalStream::new(stream).fuse();
+async fn sigwinch_handler(
+    tui: Weak<RefCell<tui::TUI>>,
+    rcv_abort: mpsc::Receiver<()>,
+    signal: Signal,
+) {
+    let mut stream_fused = SignalStream::new(signal).fuse();
     let mut rcv_abort_fused = ReceiverStream::new(rcv_abort).fuse();
 
     loop {
