@@ -47,10 +47,11 @@ pub(crate) fn request(ui: &UI, client: &dyn Client, source: &MsgSource) {
     }
     client.send_sledserv_request(&packet, Some(origin));
     let pending = ui.sledserv_requests.clone();
-    let deadline = tokio::time::Instant::now() + DEADLINE;
+    let expiry = ui.deadline(tokio::time::Instant::now() + DEADLINE);
     tokio::task::spawn_local(async move {
-        tokio::time::sleep_until(deadline).await;
-        pending.remove_catalogue(|entry| entry.request_id == id);
+        if expiry.await {
+            pending.remove_catalogue(|entry| entry.request_id == id);
+        }
     });
 }
 

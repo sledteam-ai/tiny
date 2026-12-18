@@ -20,6 +20,7 @@ dirs = "4.0"
 env_logger = { version = "0.9", default-features = false }
 libtiny_client = { path = "../libtiny_client", default-features = false }
 libtiny_common.workspace = true
+libc.workspace = true
 libtiny_logger = { path = "../libtiny_logger" }
 libtiny_tui = { path = "../libtiny_tui", default-features = false }
 libtiny_wire.workspace = true
@@ -31,7 +32,7 @@ shell-words = "1.1.0"
 shellexpand = "3.1.2"
 time = { workspace = true, features = ["formatting", "large-dates", "macros", "parsing"] }
 ulid = "1.2.1"
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "rt", "time", "sync", "macros"] }
 tokio-stream.workspace = true
 
 [dev-dependencies]

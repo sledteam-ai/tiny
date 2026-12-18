@@ -1093,6 +1093,7 @@ version = "0.13.0"
 dependencies = [
  "dirs",
  "env_logger",
+ "libc",
  "libtiny_client",
  "libtiny_common",
  "libtiny_logger",

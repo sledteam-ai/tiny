@@ -95,6 +95,16 @@ impl StateInner {
                 Some(Pfx::Server(_)) | None => {}
             },
 
+            Other { cmd, params }
+                if self.registration.is_some()
+                    && cmd.eq_ignore_ascii_case("KICK")
+                    && params.len() >= 2
+                    && params[1] == self.current_nick =>
+            {
+                self.chans
+                    .retain(|chan| chan.name.as_ref() != ChanNameRef::new(&params[0]));
+            }
+
             // QUIT: Update the `chans` field for the channels that the user was in
             QUIT { chans, .. } => {
                 let nick = match pfx {
@@ -319,6 +329,10 @@ impl StateInner {
 
             // RPL_ENDOFMOTD: Join channels, set away status
             Reply { num: 376, .. } if self.registration.is_none() || self.nick_accepted => {
+                if self.registration.is_some() {
+                    let channels = self.chans.iter().map(|c| c.name.clone()).collect();
+                    snd_ev.try_send(Event::AutoJoining(channels)).unwrap();
+                }
                 if !self.chans.is_empty() {
                     let chans = self.chans.iter().map(|c| c.name.as_ref());
                     snd_irc_msg.try_send(wire::join(chans)).unwrap();
@@ -330,8 +344,31 @@ impl StateInner {
                 }
             }
 
+            // An explicit PART can also establish absence through Vocal's negative reply.
+            Reply {
+                num: num @ (403 | 405 | 407 | 437 | 442 | 471 | 473 | 474 | 475 | 476 | 479 | 489),
+                params,
+            } if params.get(1).is_some_and(|channel| {
+                self.chans.iter().any(|chan| {
+                    chan.part_pending && chan.name.as_ref() == ChanNameRef::new(channel)
+                })
+            }) =>
+            {
+                let channel = ChanNameRef::new(&params[1]);
+                if matches!(num, 403 | 442) {
+                    self.chans.retain(|chan| chan.name.as_ref() != channel);
+                } else if let Some(chan) =
+                    self.chans.iter_mut().find(|c| c.name.as_ref() == channel)
+                {
+                    chan.part_pending = false;
+                }
+            }
+
             // A refused automatic rejoin is no longer an active membership.
-            Reply { num: 471, params } if self.registration.is_some() => {
+            Reply {
+                num: 403 | 405 | 407 | 437 | 471 | 473 | 474 | 475 | 476 | 479 | 489,
+                params,
+            } if self.registration.is_some() => {
                 if let Some(channel) = params.get(1) {
                     self.chans.retain(|chan| {
                         chan.name.as_ref() != ChanNameRef::new(channel)

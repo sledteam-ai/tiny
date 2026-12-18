@@ -1,7 +1,10 @@
 //! Local JOIN focus intent. Server names identify Tiny's single live client per server;
 //! transport transitions and the connection task's lifetime bound every entry.
 use crate::{conn::Client, ui::UI};
+#[path = "membership.rs"]
+mod membership;
 use libtiny_common::{ChanName, ChanNameRef};
+pub(crate) use membership::{MembershipSnapshot, PartOutcome, part_control};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -17,7 +20,10 @@ pub(crate) enum JoinFocus {
 pub(crate) enum AccessOutcome {
     AlreadyJoined,
     Joined,
-    Refused(String),
+    Refused {
+        reason: String,
+        numeric: Option<u16>,
+    },
     Unsent(&'static str),
     Unconfirmed(&'static str),
 }
@@ -26,7 +32,7 @@ impl AccessOutcome {
     pub(crate) fn into_result(self) -> Result<(), String> {
         match self {
             Self::AlreadyJoined | Self::Joined => Ok(()),
-            Self::Refused(message) => Err(message),
+            Self::Refused { reason, .. } => Err(reason),
             Self::Unsent(message) | Self::Unconfirmed(message) => Err(message.to_owned()),
         }
     }
@@ -53,6 +59,9 @@ struct Connection {
     joined: HashSet<ChanName>,
     ended: bool,
     retrying: HashSet<ChanName>,
+    autojoining: HashSet<ChanName>,
+    ready: bool,
+    parts: HashMap<ChanName, tokio::sync::oneshot::Sender<PartOutcome>>,
 }
 
 #[derive(Clone, Default)]
@@ -71,17 +80,21 @@ impl JoinIntents {
     }
 
     fn reset(&self, serv: &str, ended: bool) {
-        let pending = {
+        let (pending, parts) = {
             let mut connections = self.0.borrow_mut();
             let connection = connections.entry(serv.to_owned()).or_default();
             let pending = std::mem::take(&mut connection.pending);
+            let parts = std::mem::take(&mut connection.parts);
             *connection = Connection {
                 token: connection.token.clone(),
                 ended,
                 ..Connection::default()
             };
-            pending
+            (pending, parts)
         };
+        for completion in parts.into_values() {
+            let _ = completion.send(PartOutcome::Unconfirmed("Vocal is disconnected."));
+        }
         for access in pending.into_values().flat_map(|join| join.access) {
             access(AccessOutcome::Unconfirmed("Vocal is disconnected."));
         }
@@ -93,13 +106,17 @@ impl JoinIntents {
         });
     }
 
-    fn refuse(&self, serv: &str, chan: &ChanNameRef, message: &str) {
-        self.finish_failure(serv, chan, || AccessOutcome::Refused(message.to_owned()));
+    fn refuse(&self, serv: &str, chan: &ChanNameRef, message: &str, numeric: Option<u16>) {
+        self.finish_failure(serv, chan, || AccessOutcome::Refused {
+            reason: message.to_owned(),
+            numeric,
+        });
     }
 
     fn finish_failure(&self, serv: &str, chan: &ChanNameRef, outcome: impl Fn() -> AccessOutcome) {
         let pending = self.0.borrow_mut().get_mut(serv).and_then(|connection| {
             connection.retrying.remove(chan);
+            connection.autojoining.remove(chan);
             connection.pending.remove(chan)
         });
         if let Some(pending) = pending {
@@ -135,7 +152,11 @@ impl JoinIntents {
             return repeat;
         }
         connection.pending.insert(chan.to_owned(), request);
-        JoinSubmission::Start
+        if connection.autojoining.contains(chan) && focus == JoinFocus::Background {
+            JoinSubmission::Coalesced
+        } else {
+            JoinSubmission::Start
+        }
     }
 }
 
@@ -216,6 +237,10 @@ pub(crate) fn access_canonical(
     }
 
     let channel = canonical_channel(ulid);
+    if ui.joins.part_pending(serv, &channel) {
+        complete(AccessOutcome::Unsent("Channel departure is pending."));
+        return;
+    }
     if ui.joins.is_joined(serv, &channel) {
         ui.new_chan_tab(serv, &channel);
         if complete(AccessOutcome::AlreadyJoined) {
@@ -258,6 +283,16 @@ fn join(
     focus: JoinFocus,
     access: Option<AccessFocus>,
 ) {
+    if ui.joins.part_pending(serv, channel) {
+        ui.add_client_err_msg(
+            "Channel departure is pending.",
+            &libtiny_common::MsgTarget::CurrentTab,
+        );
+        if let Some(complete) = access {
+            complete(AccessOutcome::Unsent("Channel departure is pending."));
+        }
+        return;
+    }
     if ui.joins.is_joined(serv, channel) && focus == JoinFocus::Background {
         ui.new_chan_tab(serv, channel);
     }
@@ -290,6 +325,7 @@ pub(crate) fn own_join(ui: &UI, serv: &str, chan: &ChanNameRef) {
             return;
         }
         connection.joined.insert(chan.to_owned());
+        connection.autojoining.remove(chan);
         connection.retrying.remove(chan);
         connection.pending.remove(chan)
     };
@@ -326,11 +362,14 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
             crate::sledserv::catalogue::invalidate_server(ui, serv);
             ui.joins.reset(serv, false);
         }
+        Event::AutoJoining(channels) => {
+            ui.joins.autojoining(serv, channels);
+        }
         // This event also reports retry progress. Only the exhausted-retries message is final.
         Event::ChannelJoinError { chan, msg }
             if msg == &format!("Unable to join {}.", chan.display()) =>
         {
-            ui.joins.refuse(serv, chan, msg);
+            ui.joins.refuse(serv, chan, msg, None);
         }
         Event::ChannelJoinError { chan, .. } => {
             ui.joins
@@ -343,11 +382,13 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
         }
         Event::Msg(msg) => match &msg.cmd {
             Cmd::Reply {
-                num: 403 | 405 | 407 | 437 | 471 | 473 | 474 | 475 | 476 | 479 | 489,
+                num: num @ (403 | 405 | 407 | 437 | 471 | 473 | 474 | 475 | 476 | 479 | 489 | 442),
                 params,
             } if params.len() >= 3 => {
-                ui.joins
-                    .refuse(serv, ChanNameRef::new(&params[1]), &params[2]);
+                let chan = ChanNameRef::new(&params[1]);
+                if !membership::part_reply(ui, serv, chan, *num, &params[2]) && *num != 442 {
+                    ui.joins.refuse(serv, chan, &params[2], Some(*num));
+                }
             }
             // Retry progress is emitted before the original numeric. A dynamic JOIN with
             // no retry scheduled is terminal; an active NickServ retry retains its intent.
@@ -360,7 +401,7 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                     .get(serv)
                     .is_some_and(|connection| connection.retrying.contains(chan));
                 if !retrying {
-                    ui.joins.refuse(serv, chan, &params[2]);
+                    ui.joins.refuse(serv, chan, &params[2], Some(477));
                 }
             }
             Cmd::Other { cmd, params }
@@ -369,24 +410,14 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                     && params[1] == client.get_nick() =>
             {
                 let chan = ChanNameRef::new(&params[0]);
-                if let Some(connection) = ui.joins.0.borrow_mut().get_mut(serv) {
-                    connection.joined.remove(chan);
-                }
-                ui.joins.cancel(serv, chan);
-                ui.cancel_channel_history(serv, chan);
-                crate::sledserv::catalogue::invalidate_channel(ui, serv, chan);
+                membership::own_departure(ui, serv, chan);
             }
             Cmd::PART { chan, .. }
                 if matches!(&msg.pfx,
                 Some(Pfx::User { nick, .. }) | Some(Pfx::Ambiguous(nick))
                     if nick == &client.get_nick()) =>
             {
-                if let Some(connection) = ui.joins.0.borrow_mut().get_mut(serv) {
-                    connection.joined.remove(chan.as_ref());
-                }
-                ui.joins.cancel(serv, chan);
-                ui.cancel_channel_history(serv, chan);
-                crate::sledserv::catalogue::invalidate_channel(ui, serv, chan);
+                membership::own_departure(ui, serv, chan);
             }
             Cmd::ERROR { .. } => {
                 crate::sledserv::catalogue::invalidate_server(ui, serv);

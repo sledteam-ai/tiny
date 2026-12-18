@@ -123,10 +123,12 @@ fn send(
         .record_browser(origin, &request_id, request);
     client.send_sledserv_request(&envelope, None);
 
+    let expiry = ui.deadline(tokio::time::Instant::now() + REQUEST_TIMEOUT);
     let ui = ui.clone();
     tokio::task::spawn_local(async move {
-        tokio::time::sleep(REQUEST_TIMEOUT).await;
-        if let Some(request) = ui.sledserv_requests.expire_browser(&request_id) {
+        if expiry.await
+            && let Some(request) = ui.sledserv_requests.expire_browser(&request_id)
+        {
             apply(&ui, request, Err("Terrain request timed out.".into()));
         }
     });

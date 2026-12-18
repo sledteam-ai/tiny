@@ -14,14 +14,13 @@ use libtiny_tui::{HistoryCursor, HistoryEntry, TUI};
 
 use libtiny_tui::config::TabConfig;
 use time::OffsetDateTime;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-
 #[path = "terrain_browser.rs"]
 pub(crate) mod terrain_browser;
 
@@ -55,6 +54,7 @@ pub(crate) struct UI {
     intentional_shutdowns: Rc<RefCell<HashSet<String>>>,
     sledteam_session: SledteamSession,
     managed_server: Option<String>,
+    closing: watch::Sender<bool>,
 }
 
 impl UI {
@@ -69,6 +69,7 @@ impl UI {
             intentional_shutdowns: Rc::new(RefCell::new(HashSet::new())),
             sledteam_session,
             managed_server: None,
+            closing: watch::Sender::new(false),
         }
     }
 
@@ -139,7 +140,6 @@ impl UI {
         }
     }
     delegate_ui!(focus_chan_tab(serv: &str, chan: &ChanNameRef,));
-    #[cfg(test)]
     pub(crate) fn close_chan_tab(&self, serv: &str, chan: &ChanNameRef) {
         catalogue::invalidate_channel(self, serv, chan);
         self.ui.close_chan_tab(serv, chan);
@@ -365,8 +365,9 @@ impl UI {
         let ui = self.clone();
         let request_id = request_id.to_owned();
         tokio::task::spawn_local(async move {
-            tokio::time::sleep_until(deadline).await;
-            if let Some(origin) = ui.sledserv_requests.expire_hike(&request_id) {
+            if ui.deadline(deadline).await
+                && let Some(origin) = ui.sledserv_requests.expire_hike(&request_id)
+            {
                 hike::report_unconfirmed(&ui, &origin);
                 ui.draw();
             }
@@ -464,6 +465,21 @@ impl UI {
         self.intentional_shutdowns.borrow().contains(serv)
     }
 
+    // Presentation expiry tasks must not keep the LocalSet alive after quit.
+    pub(crate) fn deadline(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> impl Future<Output = bool> + use<> {
+        let mut closing = self.closing.subscribe();
+        async move {
+            tokio::select! {
+                biased;
+                _ = closing.wait_for(|closing| *closing) => false,
+                _ = tokio::time::sleep_until(deadline) => true,
+            }
+        }
+    }
+
     pub(crate) fn quit(&self, msg: Option<String>) {
         self.camp_arrival.cancel();
         self.ui.quit(msg);
@@ -513,6 +529,7 @@ fn handle_input_ev(
         }
         OlderHistory { source } => crate::history::request_older(ui, clients, &source),
         Quit { msg } => {
+            ui.closing.send_replace(true);
             ui.camp_arrival.cancel();
             for client in clients {
                 client.quit(msg.clone());

@@ -95,6 +95,8 @@ pub enum Event {
     Connecting(SocketAddr),
     /// TCP connection established *and* the introduction sequence with the IRC server started.
     Connected,
+    /// Initial or reconnect JOINs queued at the end of registration.
+    AutoJoining(Vec<ChanName>),
     /// Disconnected from the server. Usually sent right after an `Event::IoErr`. Client tries to
     /// reconnect after `RECONNECT_SECS` seconds after sending this event.
     Disconnected,
@@ -293,6 +295,11 @@ impl Client {
 
     /// Leave a channel.
     pub fn part(&mut self, chan: &ChanNameRef, reason: Option<String>) {
+        self.try_part(chan, reason);
+    }
+
+    /// Queue PART for a joined channel. Confirmation still comes from IRC.
+    pub fn try_part(&mut self, chan: &ChanNameRef, reason: Option<String>) -> bool {
         self.state.leave_channel(&mut self.msg_chan, chan, reason)
     }
 
@@ -317,7 +324,14 @@ impl Client {
         debug!("quit cmd received");
         // Kill any retry join tasks to prevent quit delay
         self.state.kill_join_tasks();
-        self.msg_chan.try_send(Cmd::Quit(reason)).unwrap();
+        if let Err(tokio::sync::mpsc::error::TrySendError::Full(command)) =
+            self.msg_chan.try_send(Cmd::Quit(reason))
+        {
+            let sender = self.msg_chan.clone();
+            tokio::task::spawn_local(async move {
+                let _ = sender.send(command).await;
+            });
+        }
     }
 
     /// Get all nicks in a channel.

@@ -7,6 +7,7 @@ mod command_metadata;
 mod config;
 mod conn;
 mod conn_task;
+mod control;
 mod debug_logging;
 mod history;
 #[cfg(test)]
@@ -192,6 +193,13 @@ fn run(
     log_dir: Option<PathBuf>,
     managed: Option<(String, sledteam_session::SledteamSession)>,
 ) {
+    let control = match control::Endpoint::from_env(managed.is_some()) {
+        Ok(control) => control,
+        Err(error) => {
+            eprintln!("Managed Tiny control: {error}");
+            exit(1);
+        }
+    };
     let debug_log_file = match log_dir.as_ref() {
         Some(log_dir) => {
             let mut log_dir = log_dir.clone();
@@ -308,8 +316,27 @@ fn run(
             clients.push(client);
         }
 
-        // Block on TUI task
-        ui::task(defaults, tui, clients, rcv_tui_ev).await;
+        // The endpoint shares the LocalSet and is dropped when the ordinary UI
+        // task ends. The runtime then drains the existing IRC shutdown tasks.
+        let control_client = clients
+            .iter()
+            .find(|client| tui.is_managed_server(client.get_serv_name()))
+            .cloned();
+        if let (Some(endpoint), Some(client)) = (control, control_client) {
+            let serving = endpoint.serve(tui.clone(), client);
+            let ui_task = ui::task(defaults, tui.clone(), clients, rcv_tui_ev);
+            tokio::pin!(ui_task);
+            tokio::select! {
+                () = &mut ui_task => {}
+                result = serving => {
+                    error!("Tiny control endpoint stopped: {result:?}");
+                    tui.quit(None);
+                    ui_task.await;
+                }
+            }
+        } else {
+            ui::task(defaults, tui, clients, rcv_tui_ev).await;
+        }
     });
 
     runtime.block_on(local);

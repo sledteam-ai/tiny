@@ -497,6 +497,8 @@ impl TUI {
             self.tabs.remove(tab_idx);
             if self.active_idx == tab_idx {
                 self.select_tab(if tab_idx == 0 { 0 } else { tab_idx - 1 });
+            } else if self.active_idx > tab_idx {
+                self.active_idx -= 1;
             }
         }
         self.clamp_tab_scroll();

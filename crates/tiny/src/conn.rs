@@ -105,6 +105,7 @@ pub(crate) fn handle_conn_ev(ui: &UI, client: &dyn Client, ev: libtiny_client::E
                 },
             );
         }
+        AutoJoining(_) => {}
         Connected => {
             ui.add_client_msg(
                 "Connected.",

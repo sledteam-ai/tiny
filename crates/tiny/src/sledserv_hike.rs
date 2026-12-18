@@ -228,10 +228,12 @@ impl Join {
             }
         });
         if reporting.borrow().is_some() {
-            let deadline = tokio::time::Instant::now() + ACCESS_TIMEOUT;
+            let expiry = ui.deadline(tokio::time::Instant::now() + ACCESS_TIMEOUT);
             tokio::task::spawn_local(async move {
-                tokio::time::sleep_until(deadline).await;
-                if let Some((ui, join)) = reporting.borrow_mut().take() {
+                let elapsed = expiry.await;
+                if let Some((ui, join)) = reporting.borrow_mut().take()
+                    && elapsed
+                {
                     join.report_access(
                         &ui,
                         AccessOutcome::Unconfirmed("JOIN confirmation timed out."),
@@ -247,7 +249,7 @@ impl Join {
         let line = match outcome {
             AccessOutcome::AlreadyJoined => format!("Already joined {name}."),
             AccessOutcome::Joined => format!("Joined {name}."),
-            AccessOutcome::Refused(reason) => {
+            AccessOutcome::Refused { reason, .. } => {
                 format!("Established {name}, but access was refused: {reason}")
             }
             AccessOutcome::Unsent(reason) => {

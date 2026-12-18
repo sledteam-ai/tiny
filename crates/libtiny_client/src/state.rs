@@ -124,7 +124,7 @@ impl State {
         msg_chan: &mut Sender<Cmd>,
         chan: &ChanNameRef,
         reason: Option<String>,
-    ) {
+    ) -> bool {
         self.inner
             .borrow_mut()
             .leave_channel(msg_chan, chan, reason)
@@ -203,6 +203,7 @@ struct Chan {
     join_state: JoinState,
     /// Join attempts
     join_attempts: u8,
+    part_pending: bool,
 }
 
 /// State transitions:
@@ -234,6 +235,7 @@ impl Chan {
             nicks: HashSet::new(),
             join_state: JoinState::NotJoined,
             join_attempts: MAX_JOIN_RETRIES,
+            part_pending: false,
         }
     }
 
@@ -243,6 +245,7 @@ impl Chan {
             nicks,
             join_state: JoinState::NotJoined,
             join_attempts: MAX_JOIN_RETRIES,
+            part_pending: false,
         }
     }
 
@@ -250,6 +253,7 @@ impl Chan {
         self.nicks.clear();
         self.join_state = JoinState::NotJoined;
         self.join_attempts = MAX_JOIN_RETRIES;
+        self.part_pending = false;
     }
 
     fn set_joining(&mut self, stop_task: Sender<()>) {
@@ -415,19 +419,27 @@ impl StateInner {
         msg_chan: &mut Sender<Cmd>,
         chan: &ChanNameRef,
         reason: Option<String>,
-    ) {
+    ) -> bool {
         if let Some(idx) = utils::find_idx(&self.chans, |c| c.name == *chan) {
-            match &mut self.chans[idx].join_state {
+            let state = &mut self.chans[idx];
+            match &mut state.join_state {
                 JoinState::NotJoined => {}
                 JoinState::Joining { stop_task, .. } => {
                     debug!("Aborting task to retry joining {}", chan.display());
                     let _ = stop_task.try_send(());
                 }
-                JoinState::Joined => msg_chan
-                    .try_send(Cmd::Msg(wire::part(chan, reason)))
-                    .unwrap(),
+                JoinState::Joined => {
+                    if msg_chan
+                        .try_send(Cmd::Msg(wire::part(chan, reason)))
+                        .is_ok()
+                    {
+                        state.part_pending = true;
+                        return true;
+                    }
+                }
             }
         }
+        false
     }
 
     /// Kills all tasks that are trying to join channels
