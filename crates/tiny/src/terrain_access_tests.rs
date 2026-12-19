@@ -329,3 +329,53 @@ fn rejection_escape_and_disconnect_cannot_activate_a_conversation() {
         expect_quiet(&mut fixture).await;
     });
 }
+
+#[test]
+fn dormant_span_is_browsable_but_refused_join_preserves_planning_conversation() {
+    run(async {
+        let mut fixture = Fixture::connect("").await;
+        fixture.join(&channel(OCCUPIED)).await;
+        wait_for(|| current(&fixture, OCCUPIED)).await;
+        let data = json!({
+            "roots": [
+                {"ulid": EXPEDITION, "name": "Expedition", "channel_label": "camp", "children": [
+                    {"ulid": OCCUPIED, "name": "Current Trail", "children": []},
+                    {"ulid": ORDINARY, "name": "Dormant Trail", "children": [
+                        {"ulid": SPAN, "name": "Historical work", "children": []}
+                    ]}
+                ]}
+            ],
+            "occupied": [EXPEDITION, OCCUPIED]
+        });
+
+        browse(&mut fixture, data.clone(), "Dormant Trail").await;
+        keys(&fixture, &[DOWN, ENTER]).await;
+        expect_join(&mut fixture, ORDINARY).await;
+        fixture.join(&channel(ORDINARY)).await;
+        expect_conversation(&fixture, ORDINARY, "Dormant Trail").await;
+        expect_quiet(&mut fixture).await;
+
+        browse(&mut fixture, data, "Dormant Trail").await;
+        keys(&fixture, &[DOWN, RIGHT, DOWN]).await;
+        wait_for(|| fixture.screen().contains("Historical work")).await;
+        fixture.scroll(ENTER).await;
+        expect_join(&mut fixture, SPAN).await;
+        fixture
+            .send(&[format!(
+                ":test 403 {ME} #{} :No such channel",
+                SPAN,
+                ME = fixture.nick()
+            )])
+            .await;
+        wait_for(|| fixture.screen().contains("No such channel")).await;
+        assert!(fixture.screen().contains("Historical work"));
+        assert!(current(&fixture, ORDINARY));
+        assert!(
+            !fixture
+                .ui
+                .joins
+                .is_joined(SERV, ChanNameRef::new(&channel(SPAN)))
+        );
+        expect_quiet(&mut fixture).await;
+    });
+}
