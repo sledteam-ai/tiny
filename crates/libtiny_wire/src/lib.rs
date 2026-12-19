@@ -6,6 +6,8 @@
 //! the IRC message format in full generality.
 
 pub mod formatting;
+mod join;
+pub use join::join;
 mod multiline;
 pub use multiline::multiline_privmsg;
 
@@ -39,14 +41,6 @@ pub fn ping(arg: &str) -> String {
 
 pub fn pong(arg: &str) -> String {
     format!("PONG {arg}\r\n")
-}
-
-pub fn join<'a, I>(chans: I) -> String
-where
-    I: Iterator<Item = &'a ChanNameRef> + 'a,
-{
-    let chans = chans.map(|c| c.display()).collect::<Vec<_>>();
-    format!("JOIN {}\r\n", chans.join(","))
 }
 
 pub fn part(chan: &ChanNameRef, reason: Option<String>) -> String {

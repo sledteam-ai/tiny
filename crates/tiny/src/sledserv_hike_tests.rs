@@ -435,6 +435,9 @@ fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruct
         // The managed cue depends on creation, even if the access instruction
         // is unusable by an unmanaged client.
         packet["data"]["membership"] = json!({"operation":"join","channel_ulid":OTHER});
+        if kind == "trail" {
+            packet["data"]["entity"]["established_current"] = json!(true);
+        }
         if degraded {
             packet["data"]["position"] = json!({"expedition_id":EXPEDITION,"trail_id":TRAIL,
                 "effects":{"status":"degraded","stage":"paths","detail":"unavailable"}});
@@ -450,6 +453,14 @@ fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruct
         assert_eq!(cue["command"], format!("travel.{kind}.hike"));
         assert_eq!(cue["entity_id"], entity);
         assert_eq!(cue["parent_id"], parent);
+        assert_eq!(
+            cue["established_current"],
+            if kind == "trail" {
+                json!(true)
+            } else {
+                Value::Null
+            }
+        );
         assert_eq!(
             cue["outcome"],
             if degraded {

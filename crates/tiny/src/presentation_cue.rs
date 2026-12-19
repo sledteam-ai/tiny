@@ -27,6 +27,8 @@ pub(crate) struct Receipt {
     pub entity_id: String,
     pub parent_id: String,
     pub outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub established_current: Option<bool>,
     pub position: Option<CuePosition>,
 }
 
@@ -50,7 +52,7 @@ impl Context {
         tokio::task::spawn_local(async move {
             let result = context.deliver(&ui, &receipt).await;
             let line = match result {
-                Ok(()) => "Presentation evaluated. Channel placement is deferred.".to_owned(),
+                Ok(message) => message,
                 Err(error) => {
                     format!("Terrain committed. Presentation update not applied: {error}")
                 }
@@ -60,7 +62,7 @@ impl Context {
         });
     }
 
-    async fn deliver(&self, ui: &UI, receipt: &Receipt) -> Result<(), String> {
+    async fn deliver(&self, ui: &UI, receipt: &Receipt) -> Result<String, String> {
         if !self.config_root.is_absolute() || !self.program.is_absolute() {
             return Err("installed Handlebar invocation paths are unavailable".into());
         }
@@ -116,14 +118,31 @@ impl Context {
             && response["data"]["request_id"] == receipt.request_id
             && response["data"]["identity"] == request["identity"]
             && response["data"]["outcome"] == receipt.outcome
-            && response["data"]["presentation"] == "deferred"
         {
-            Ok(())
+            let data = &response["data"];
+            let outcome = data["presentation"].as_str();
+            let message = data["presentation_detail"]["message"].as_str();
+            match (outcome, message) {
+                (Some("applied" | "no_change"), Some(message)) => Ok(message.to_owned()),
+                (
+                    Some("deferred" | "refused" | "partial" | "unconfirmed" | "unavailable"),
+                    Some(message),
+                ) => Ok(format!("Terrain committed. {message}")),
+                (Some("deferred"), None) => {
+                    Ok("Terrain committed. Presentation transition is deferred.".into())
+                }
+                _ => Err("unknown Handlebar presentation outcome".into()),
+            }
         } else {
-            Err(response["error"]["message"]
-                .as_str()
-                .unwrap_or("unsuccessful Handlebar invocation")
-                .to_owned())
+            let code = response["error"]["code"].as_str().unwrap_or("unknown");
+            log::warn!("Handlebar presentation update failed: {response}");
+            Err(match code {
+                "busy" => "presentation is busy",
+                "terrain_unavailable" => "current Terrain is unavailable",
+                "stale_trip" | "stale_surface" => "the managed presentation has changed",
+                _ => "presentation is unavailable",
+            }
+            .into())
         }
     }
 }

@@ -58,6 +58,7 @@ struct Entity {
     name: String,
     parent_id: String,
     effects: Option<Effects>,
+    established_current: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -156,6 +157,7 @@ pub(super) fn interpret(
                         } else {
                             "committed"
                         },
+                        established_current: entity.established_current,
                         position: position.as_ref().map(|position| CuePosition {
                             expedition_id: position.expedition_id.clone(),
                             trail_id: position.trail_id.clone(),
