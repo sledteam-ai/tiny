@@ -33,7 +33,7 @@ const MAX_CALLS: usize = 16;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Identity {
+pub(crate) struct Identity {
     trip_id: String,
     console_id: String,
     surface_id: String,
@@ -138,6 +138,10 @@ impl Endpoint {
         };
         let identity = Identity::from_env()?;
         Self::bind(Path::new(&root), identity).map(Some)
+    }
+
+    pub(crate) fn presentation(&self) -> crate::presentation_cue::Context {
+        crate::presentation_cue::Context::from_env(self.identity.clone())
     }
 
     fn bind(root: &Path, identity: Identity) -> io::Result<Self> {

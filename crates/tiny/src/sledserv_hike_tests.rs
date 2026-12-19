@@ -412,3 +412,107 @@ fn unable_to_queue_join_reports_unsent_and_disconnect_after_queue_reports_unconf
         }
     });
 }
+
+#[test]
+fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruction() {
+    use crate::sledserv::PendingRequests;
+    let origin = MsgSource::Serv { serv: SERV.into() };
+    for (kind, parent, entity, degraded) in [
+        ("trail", EXPEDITION, TRAIL, false),
+        ("span", TRAIL, SPAN, true),
+    ] {
+        let pending = PendingRequests::default();
+        let command = format!("/{kind} hike Name");
+        let request = json!({"request_id": REQUEST_ID});
+        assert!(pending.record_hike(
+            origin.clone(),
+            &command,
+            REQUEST_ID,
+            super::Kind::from_command(&command).unwrap(),
+            None
+        ));
+        let mut packet = response(&request, kind, parent, entity, "Name");
+        // The managed cue depends on creation, even if the access instruction
+        // is unusable by an unmanaged client.
+        packet["data"]["membership"] = json!({"operation":"join","channel_ulid":OTHER});
+        if degraded {
+            packet["data"]["position"] = json!({"expedition_id":EXPEDITION,"trail_id":TRAIL,
+                "effects":{"status":"degraded","stage":"paths","detail":"unavailable"}});
+        }
+        let reply = pending
+            .consume(SERV, "SledServ", &packet.to_string())
+            .unwrap()
+            .hike
+            .unwrap();
+        assert!(reply.join.is_none());
+        let cue = serde_json::to_value(reply.cue.unwrap()).unwrap();
+        assert_eq!(cue["request_id"], REQUEST_ID);
+        assert_eq!(cue["command"], format!("travel.{kind}.hike"));
+        assert_eq!(cue["entity_id"], entity);
+        assert_eq!(cue["parent_id"], parent);
+        assert_eq!(
+            cue["outcome"],
+            if degraded {
+                "committed_degraded"
+            } else {
+                "committed"
+            }
+        );
+        assert!(
+            pending
+                .consume(SERV, "SledServ", &packet.to_string())
+                .is_none()
+        );
+    }
+    for (field, invalid) in [
+        ("ulid", json!("invalid")),
+        ("parent_id", json!(SPAN)),
+        ("kind", json!("trail")),
+    ] {
+        let pending = PendingRequests::default();
+        assert!(pending.record_hike(
+            origin.clone(),
+            "/span hike Name",
+            REQUEST_ID,
+            super::Kind::Span,
+            None
+        ));
+        let mut packet = response(
+            &json!({"request_id":REQUEST_ID}),
+            "span",
+            TRAIL,
+            SPAN,
+            "Name",
+        );
+        packet["data"]["entity"][field] = invalid;
+        let reply = pending
+            .consume(SERV, "SledServ", &packet.to_string())
+            .unwrap()
+            .hike
+            .unwrap();
+        assert!(reply.cue.is_none() && reply.join.is_none());
+    }
+    for code in [
+        "creation_unconfirmed",
+        "position_unconfirmed",
+        "creation_rejected",
+    ] {
+        let pending = PendingRequests::default();
+        assert!(pending.record_hike(
+            origin.clone(),
+            "/span hike Name",
+            REQUEST_ID,
+            super::Kind::Span,
+            None
+        ));
+        let packet = json!({"schema_version":1,"request_id":REQUEST_ID,"command":"travel.span.hike",
+            "status":"error","error":{"code":code,"message":"not established",
+            "position":{"expedition_id":EXPEDITION,"trail_id":TRAIL}}});
+        let reply = pending
+            .consume(SERV, "SledServ", &packet.to_string())
+            .unwrap()
+            .hike
+            .unwrap();
+        assert!(reply.cue.is_none() && reply.join.is_none());
+    }
+}

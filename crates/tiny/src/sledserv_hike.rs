@@ -1,9 +1,9 @@
-//! Report committed Terrain receipts and hand the terminal JOIN to native access.
+//! Report committed Terrain receipts and dispatch their presentation continuation.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use libtiny_common::{MsgSource, MsgTarget};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Outcome, Response};
@@ -60,6 +60,12 @@ struct Entity {
     effects: Option<Effects>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct CuePosition {
+    expedition_id: String,
+    trail_id: String,
+}
+
 #[derive(Deserialize)]
 struct Position {
     expedition_id: String,
@@ -91,6 +97,8 @@ pub(crate) struct Join {
 pub(crate) struct Reply {
     pub(super) lines: Vec<String>,
     pub(super) join: Option<Join>,
+    cue: Option<crate::presentation_cue::Receipt>,
+    invalid_access: bool,
 }
 
 pub(super) fn interpret(
@@ -101,6 +109,9 @@ pub(super) fn interpret(
 ) -> Reply {
     let mut lines = Vec::new();
     let mut join = None;
+    let mut cue = None;
+    let mut invalid_access = false;
+    let request_id = response.request_id.clone();
     match response.outcome {
         Outcome::Error { ref error } => {
             show_position(error.position.as_ref(), &mut lines);
@@ -127,9 +138,30 @@ pub(super) fn interpret(
                 ));
                 show_effects(entity.effects.as_ref(), &mut lines);
                 let valid_position = position_field.is_none()
-                    || position.is_some_and(|position| {
+                    || position.as_ref().is_some_and(|position| {
                         expected == Kind::Span && position.trail_id == entity.parent_id
                     });
+                if valid_position {
+                    cue = Some(crate::presentation_cue::Receipt {
+                        request_id: request_id.expect("correlated hike receipt"),
+                        command: expected.response_command(),
+                        entity_id: entity.ulid.clone(),
+                        parent_id: entity.parent_id.clone(),
+                        outcome: if entity.effects.is_some()
+                            || position
+                                .as_ref()
+                                .is_some_and(|position| position.effects.is_some())
+                        {
+                            "committed_degraded"
+                        } else {
+                            "committed"
+                        },
+                        position: position.as_ref().map(|position| CuePosition {
+                            expedition_id: position.expedition_id.clone(),
+                            trail_id: position.trail_id.clone(),
+                        }),
+                    });
+                }
                 let membership = field(data.as_ref(), "membership");
                 if valid_position
                     && matches!(
@@ -144,7 +176,7 @@ pub(super) fn interpret(
                         entity,
                     });
                 } else {
-                    lines.push("Unable to join the established conversation. SledServ returned an invalid access instruction.".to_owned());
+                    invalid_access = true;
                 }
             } else {
                 lines.push("SledServ returned an invalid establishment receipt.".to_owned());
@@ -152,7 +184,12 @@ pub(super) fn interpret(
             }
         }
     }
-    Reply { lines, join }
+    Reply {
+        lines,
+        join,
+        cue,
+        invalid_access,
+    }
 }
 
 fn field<T: serde::de::DeserializeOwned>(data: Option<&Value>, name: &str) -> Option<T> {
@@ -265,6 +302,25 @@ impl Join {
 
 pub(crate) fn present(ui: &UI, origin: &MsgSource, reply: Reply) -> SledservReply {
     report(ui, origin, &reply.lines);
+    if let Some(context) = ui
+        .presentation
+        .as_ref()
+        .filter(|_| ui.is_managed_server(origin.serv_name()))
+    {
+        if let Some(cue) = reply.cue {
+            context.invoke(ui, origin, cue);
+        } else if reply.invalid_access {
+            report(
+                ui,
+                origin,
+                &["Presentation update could not be requested: invalid Terrain receipt.".into()],
+            );
+        }
+        return SledservReply::Displayed;
+    }
+    if reply.invalid_access {
+        report(ui, origin, &["Unable to join the established conversation. SledServ returned an invalid access instruction.".into()]);
+    }
     reply
         .join
         .map_or(SledservReply::Displayed, SledservReply::HikeJoin)

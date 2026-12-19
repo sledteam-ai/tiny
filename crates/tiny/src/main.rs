@@ -17,6 +17,7 @@ mod joins;
 mod managed_connection;
 #[cfg(test)]
 mod managed_connection_tests;
+mod presentation_cue;
 mod sledserv;
 mod sledteam_session;
 mod ui;
@@ -261,6 +262,7 @@ fn run(
                 .map(|(_, session)| session.clone())
                 .unwrap_or_default(),
         );
+        tui.presentation = control.as_ref().map(control::Endpoint::presentation);
         if let Some((serv, _)) = &managed {
             tui.bind_managed_server(serv);
         }

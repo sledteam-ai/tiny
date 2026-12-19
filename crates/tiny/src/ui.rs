@@ -10,17 +10,15 @@ use crate::sledteam_session::SledteamSession;
 use libtiny_client::Client;
 use libtiny_common::{ChanNameRef, MsgSource, MsgTarget, TabStyle};
 use libtiny_logger::Logger;
-use libtiny_tui::{HistoryCursor, HistoryEntry, TUI};
-
 use libtiny_tui::config::TabConfig;
+use libtiny_tui::{HistoryCursor, HistoryEntry, TUI};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
 use time::OffsetDateTime;
 use tokio::sync::{mpsc, watch};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
-
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::rc::Rc;
 #[path = "terrain_browser.rs"]
 pub(crate) mod terrain_browser;
 
@@ -54,6 +52,7 @@ pub(crate) struct UI {
     intentional_shutdowns: Rc<RefCell<HashSet<String>>>,
     sledteam_session: SledteamSession,
     managed_server: Option<String>,
+    pub(crate) presentation: Option<crate::presentation_cue::Context>,
     closing: watch::Sender<bool>,
 }
 
@@ -69,6 +68,7 @@ impl UI {
             intentional_shutdowns: Rc::new(RefCell::new(HashSet::new())),
             sledteam_session,
             managed_server: None,
+            presentation: None,
             closing: watch::Sender::new(false),
         }
     }
