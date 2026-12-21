@@ -27,11 +27,10 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn from_command(command: &str) -> Option<Self> {
-        let mut words = command.trim_start_matches('/').split_whitespace();
-        match (words.next(), words.next()) {
-            (Some("trail"), Some("hike")) => Some(Self::Trail),
-            (Some("span"), Some("hike")) => Some(Self::Span),
+    pub(super) fn from_response(command: &str) -> Option<Self> {
+        match command {
+            "travel.trail.hike" => Some(Self::Trail),
+            "travel.span.hike" => Some(Self::Span),
             _ => None,
         }
     }
@@ -104,7 +103,6 @@ pub(crate) struct Reply {
 
 pub(super) fn interpret(
     response: Response,
-    expected: Kind,
     origin: MsgSource,
     focus_revision: Option<u64>,
 ) -> Reply {
@@ -113,6 +111,7 @@ pub(super) fn interpret(
     let mut cue = None;
     let mut invalid_access = false;
     let request_id = response.request_id.clone();
+    let expected = Kind::from_response(&response.command);
     match response.outcome {
         Outcome::Error { ref error } => {
             show_position(error.position.as_ref(), &mut lines);
@@ -122,7 +121,7 @@ pub(super) fn interpret(
             let position_field = data.as_ref().and_then(|data| data.get("position"));
             let position = show_position(position_field, &mut lines);
             let entity = field::<Entity>(data.as_ref(), "entity").filter(|entity| {
-                entity.kind == expected
+                Some(entity.kind) == expected
                     && is_canonical_ulid(&entity.ulid)
                     && is_canonical_ulid(&entity.parent_id)
                     && entity.ulid != entity.parent_id
@@ -130,6 +129,7 @@ pub(super) fn interpret(
                     && !entity.name.contains(['\r', '\n', '\0'])
             });
             if let Some(entity) = entity {
+                let expected = entity.kind;
                 lines.push(format!(
                     "Established {} {} ({}) under {}.",
                     expected.name(),

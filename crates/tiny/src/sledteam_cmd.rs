@@ -9,18 +9,16 @@ pub(super) fn commands() -> impl Iterator<Item = &'static Cmd> {
     COMMANDS.into_iter()
 }
 
-pub(super) fn dispatch_terrain_subcommand(args: CmdArgs) -> bool {
+pub(super) fn dispatch_terrain_command(args: CmdArgs) -> bool {
     // Hike help and completion come from the contextual SledServ catalogue.
     let command = args.args.trim_start();
-    let Some((noun, rest)) = command.split_once(char::is_whitespace) else {
-        return false;
-    };
+    let (noun, rest) = command
+        .split_once(char::is_whitespace)
+        .unwrap_or((command, ""));
     let rest = rest.trim_start();
-    let verb = rest.split_whitespace().next();
-    if !matches!(
-        (noun, verb),
-        ("trail" | "span", Some("hike")) | ("expedition", Some("subtree"))
-    ) {
+    if noun != "hike"
+        && !(noun == "expedition" && rest.split_whitespace().next() == Some("subtree"))
+    {
         return false;
     }
     send_sledserv(CmdArgs { args: rest, ..args }, noun);
@@ -215,7 +213,7 @@ mod tests {
                 serv: "irc".into(),
                 chan: ChanName::new(channel.into()),
             };
-            let command = "trail hike a \"quoted\" name {with braces}";
+            let command = "hike a \"quoted\" name {with braces}";
             let value: serde_json::Value = serde_json::from_str(&encode_request(
                 command,
                 "01J00000000000000000000000",

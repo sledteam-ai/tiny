@@ -36,7 +36,7 @@ pub(crate) fn run_cmd(
         }
 
         None => {
-            let dispatched = sledteam::dispatch_terrain_subcommand(CmdArgs {
+            let dispatched = sledteam::dispatch_terrain_command(CmdArgs {
                 args: cmd,
                 defaults,
                 ui,

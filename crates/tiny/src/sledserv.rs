@@ -35,7 +35,7 @@ enum Continuation {
     Display,
     JoinChannel,
     Catalogue,
-    Hike(hike::Kind, Option<u64>),
+    Hike(Option<u64>),
 }
 
 pub(crate) struct LocalResponse {
@@ -84,15 +84,9 @@ impl PendingRequests {
         origin: MsgSource,
         command: &str,
         id: &str,
-        kind: hike::Kind,
         focus_revision: Option<u64>,
     ) -> bool {
-        self.record_with_continuation(
-            origin,
-            command,
-            id,
-            Continuation::Hike(kind, focus_revision),
-        )
+        self.record_with_continuation(origin, command, id, Continuation::Hike(focus_revision))
     }
 
     pub(crate) fn expire_hike(&self, id: &str) -> Option<MsgSource> {
@@ -149,9 +143,7 @@ impl PendingRequests {
             _ if let Continuation::Browser(browser) = &continuation => {
                 browser.response_command().to_owned()
             }
-            _ if let Continuation::Hike(kind, _) = continuation => {
-                kind.response_command().to_owned()
-            }
+            _ if matches!(continuation, Continuation::Hike(..)) => "travel.hike".to_owned(),
             _ if matches!(continuation, Continuation::Catalogue) => catalogue::RESPONSE.to_owned(),
             "shutdown" => "runtime.shutdown".to_owned(),
             "channel" => "channel.resolve".to_owned(),
@@ -200,22 +192,30 @@ impl PendingRequests {
         let idx = pending.iter().position(|request| {
             request.origin.serv_name() == serv
                 && request.request_id == request_id
-                && (response.command == request.response_command_prefix
-                    || (!matches!(
-                        request.continuation,
-                        Continuation::Catalogue | Continuation::Browser(_) | Continuation::Hike(..)
-                    ) && response
-                        .command
-                        .strip_prefix(&request.response_command_prefix)
-                        .is_some_and(|suffix| suffix.starts_with('.')))
-                    || (response.command == "sledserv.command"
-                        && matches!(response.outcome, Outcome::Error { .. })))
+                && (match request.continuation {
+                    Continuation::Hike(..) => {
+                        hike::Kind::from_response(&response.command).is_some()
+                            || (response.command == "travel.hike"
+                                && matches!(response.outcome, Outcome::Error { .. }))
+                    }
+                    Continuation::Catalogue | Continuation::Browser(_) => {
+                        response.command == request.response_command_prefix
+                    }
+                    _ => {
+                        response.command == request.response_command_prefix
+                            || response
+                                .command
+                                .strip_prefix(&request.response_command_prefix)
+                                .is_some_and(|suffix| suffix.starts_with('.'))
+                    }
+                } || (response.command == "sledserv.command"
+                    && matches!(response.outcome, Outcome::Error { .. })))
         })?;
         let request = pending.remove(idx).unwrap();
         drop(pending);
 
-        if let Continuation::Hike(kind, revision) = request.continuation {
-            let reply = hike::interpret(response, kind, request.origin.clone(), revision);
+        if let Continuation::Hike(revision) = request.continuation {
+            let reply = hike::interpret(response, request.origin.clone(), revision);
             return Some(LocalResponse {
                 origin: request.origin,
                 lines: Vec::new(),
@@ -418,6 +418,7 @@ pub(crate) fn is_internal_response(msg: &str) -> bool {
                 INVENTORY_COMMAND
                     | SUBTREE_COMMAND
                     | catalogue::RESPONSE
+                    | "travel.hike"
                     | "travel.trail.hike"
                     | "travel.span.hike"
             )

@@ -88,14 +88,14 @@ fn both_hikes_send_native_join_only_on_the_invoking_connection_and_focus_after_c
         let mut other = Fixture::connect(caps).await;
         invoking.join(&channel(EXPEDITION)).await;
 
-        let request = invoke(&mut invoking, EXPEDITION, "trail hike North ridge").await;
+        let request = invoke(&mut invoking, EXPEDITION, "hike North ridge").await;
         let trail = response(&request, "trail", EXPEDITION, TRAIL, "North ridge");
         send_reply(&mut other, "SledServ", &trail).await;
         quiet(&mut other).await;
         for (sender, field, wrong) in [
             ("someone", "command", json!("travel.trail.hike")),
             ("SledServ", "request_id", json!(OTHER)),
-            ("SledServ", "command", json!("travel.span.hike")),
+            ("SledServ", "command", json!("travel.hike")),
             ("SledServ", "command", json!("travel.trail.hike.unexpected")),
         ] {
             let mut invalid = trail.clone();
@@ -111,7 +111,7 @@ fn both_hikes_send_native_join_only_on_the_invoking_connection_and_focus_after_c
         invoking.join(&channel(TRAIL)).await;
         wait_for(|| focused(&invoking, TRAIL) && invoking.screen().contains("North ridge")).await;
 
-        let request = invoke(&mut invoking, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut invoking, TRAIL, "hike Prepare notes").await;
         let mut span = response(&request, "span", TRAIL, SPAN, "Prepare notes");
         span["data"]["position"] = json!({"expedition_id":EXPEDITION,"trail_id":TRAIL});
         span["data"]["entity"]["effects"] = json!({
@@ -134,7 +134,7 @@ fn confirmed_access_respects_focus_changes_and_already_joined_channels() {
         let mut fixture = Fixture::connect("").await;
         fixture.join(&channel(OTHER)).await;
         fixture.join(&channel(TRAIL)).await;
-        let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Prepare notes").await;
 
         // Switching away and back is still a deliberate focus change.
         for id in [OTHER, TRAIL] {
@@ -155,7 +155,7 @@ fn confirmed_access_respects_focus_changes_and_already_joined_channels() {
                 .chan_tab_exists(SERV, ChanNameRef::new(&channel(SPAN)))
         );
 
-        let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Prepare notes").await;
         let reply = response(&request, "span", TRAIL, SPAN, "Prepare notes");
         send_reply(&mut fixture, "SledServ", &reply).await;
         quiet(&mut fixture).await;
@@ -168,7 +168,7 @@ fn invalid_instructions_refusal_and_partial_success_report_committed_state() {
     run(async {
         let mut fixture = Fixture::connect("batch draft/multiline").await;
         fixture.join(&channel(TRAIL)).await;
-        let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Prepare notes").await;
         let mut invalid = response(&request, "span", TRAIL, SPAN, "Prepare notes");
         invalid["data"]["membership"]["channel_ulid"] = json!(OTHER);
         send_reply(&mut fixture, "SledServ", &invalid).await;
@@ -180,14 +180,14 @@ fn invalid_instructions_refusal_and_partial_success_report_committed_state() {
         })
         .await;
 
-        let request = invoke(&mut fixture, TRAIL, "span hike Wrong kind").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Wrong kind").await;
         let mut wrong_entity = response(&request, "span", TRAIL, SPAN, "Wrong kind");
         wrong_entity["data"]["entity"]["kind"] = json!("trail");
         send_reply(&mut fixture, "SledServ", &wrong_entity).await;
         quiet(&mut fixture).await;
         wait_for(|| fixture.screen().contains("invalid establishment receipt")).await;
 
-        let request = invoke(&mut fixture, TRAIL, "span hike Work session").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Work session").await;
         let reply = response(&request, "span", TRAIL, SPAN, "Work session");
         send_reply(&mut fixture, "SledServ", &reply).await;
         expect_join(&mut fixture, SPAN).await;
@@ -205,7 +205,7 @@ fn invalid_instructions_refusal_and_partial_success_report_committed_state() {
         .await;
         assert!(focused(&fixture, TRAIL));
 
-        let request = invoke(&mut fixture, TRAIL, "span hike Partial result").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Partial result").await;
         let failed = json!({
             "schema_version":1,"request_id":request["request_id"],"command":"travel.span.hike","status":"error",
             "error":{"code":"creation_unconfirmed","message":"Creation could not be confirmed. Check /ets.",
@@ -225,6 +225,27 @@ fn invalid_instructions_refusal_and_partial_success_report_committed_state() {
 }
 
 #[test]
+fn contextual_rejections_are_correlated_without_join_or_presentation() {
+    run(async {
+        let mut fixture = Fixture::connect("").await;
+        fixture.join(&channel(SPAN)).await;
+        for command in ["hike Rejected", "hike trail Rejected"] {
+            let request = invoke(&mut fixture, SPAN, command).await;
+            let rejection = json!({
+                "schema_version": 1, "request_id": request["request_id"],
+                "command": "travel.hike", "status": "error",
+                "error": {"code": "command_unavailable", "message": "Hike unavailable here."}
+            });
+            send_reply(&mut fixture, "SledServ", &rejection).await;
+            wait_for(|| fixture.screen().contains("Hike unavailable here.")).await;
+            quiet(&mut fixture).await;
+            assert!(focused(&fixture, SPAN));
+            assert!(fixture.ui.pending_sledserv_origins().is_empty());
+        }
+    });
+}
+
+#[test]
 fn removed_commands_report_unknown_and_leave_the_conversation_open() {
     run(async {
         let mut fixture = Fixture::connect("").await;
@@ -239,12 +260,13 @@ fn removed_commands_report_unknown_and_leave_the_conversation_open() {
         fixture
             .tui
             .focus_chan_tab(SERV, ChanNameRef::new(&channel(TRAIL)));
-        for command in ["/close", "/reload"] {
+        for command in ["/close", "/reload", "/trail hike Test", "/span hike Test"] {
             type_command(&fixture, command).await;
             wait_for(|| {
-                fixture
-                    .screen()
-                    .contains(&format!("Unknown command: {command}"))
+                fixture.screen().contains(&format!(
+                    "Unknown command: {}",
+                    command.split_whitespace().next().unwrap()
+                ))
             })
             .await;
             assert!(focused(&fixture, TRAIL));
@@ -259,7 +281,7 @@ fn closed_origin_uses_connection_feedback_and_late_join_preserves_membership() {
         let mut fixture = Fixture::connect("").await;
         fixture.join(&channel(OTHER)).await;
         fixture.join(&channel(TRAIL)).await;
-        let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Prepare notes").await;
         let origin = channel(TRAIL);
         let origin = ChanNameRef::new(&origin);
         fixture.client.part(origin, None);
@@ -308,7 +330,7 @@ fn expired_and_disconnected_invocations_cannot_transfer_to_replacement_connectio
     run_with_timeout(Duration::from_secs(45), async {
         let mut fixture = Fixture::connect("").await;
         fixture.join(&channel(TRAIL)).await;
-        let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Prepare notes").await;
         let expired = response(&request, "span", TRAIL, SPAN, "Prepare notes");
 
         tokio::time::pause();
@@ -323,7 +345,7 @@ fn expired_and_disconnected_invocations_cannot_transfer_to_replacement_connectio
         send_reply(&mut fixture, "SledServ", &expired).await;
         quiet(&mut fixture).await;
 
-        let request = invoke(&mut fixture, TRAIL, "span hike Prepare notes").await;
+        let request = invoke(&mut fixture, TRAIL, "hike Prepare notes").await;
         let disconnected = response(&request, "span", TRAIL, SPAN, "Prepare notes");
         crate::conn::handle_conn_ev(&fixture.ui, &fixture.client, Event::Disconnected);
         assert!(matches!(
@@ -336,7 +358,7 @@ fn expired_and_disconnected_invocations_cannot_transfer_to_replacement_connectio
         let fresh_id = ulid::Ulid::new().to_string();
         assert!(fixture.ui.record_sledserv_request(
             fixture.ui.current_tab().unwrap(),
-            "span hike Prepare notes",
+            "hike Prepare notes",
             &fresh_id
         ));
         let retired = response(
@@ -388,7 +410,7 @@ fn unable_to_queue_join_reports_unsent_and_disconnect_after_queue_reports_unconf
         ] {
             assert!(fixture.ui.record_sledserv_request(
                 fixture.ui.current_tab().unwrap(),
-                "span hike Prepare notes",
+                "hike Prepare notes",
                 REQUEST_ID
             ));
             let response = response(
@@ -422,15 +444,9 @@ fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruct
         ("span", TRAIL, SPAN, true),
     ] {
         let pending = PendingRequests::default();
-        let command = format!("/{kind} hike Name");
+        let command = "/hike Name";
         let request = json!({"request_id": REQUEST_ID});
-        assert!(pending.record_hike(
-            origin.clone(),
-            &command,
-            REQUEST_ID,
-            super::Kind::from_command(&command).unwrap(),
-            None
-        ));
+        assert!(pending.record_hike(origin.clone(), command, REQUEST_ID, None));
         let mut packet = response(&request, kind, parent, entity, "Name");
         // The managed cue depends on creation, even if the access instruction
         // is unusable by an unmanaged client.
@@ -481,13 +497,7 @@ fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruct
         ("kind", json!("trail")),
     ] {
         let pending = PendingRequests::default();
-        assert!(pending.record_hike(
-            origin.clone(),
-            "/span hike Name",
-            REQUEST_ID,
-            super::Kind::Span,
-            None
-        ));
+        assert!(pending.record_hike(origin.clone(), "/hike Name", REQUEST_ID, None));
         let mut packet = response(
             &json!({"request_id":REQUEST_ID}),
             "span",
@@ -509,13 +519,7 @@ fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruct
         "creation_rejected",
     ] {
         let pending = PendingRequests::default();
-        assert!(pending.record_hike(
-            origin.clone(),
-            "/span hike Name",
-            REQUEST_ID,
-            super::Kind::Span,
-            None
-        ));
+        assert!(pending.record_hike(origin.clone(), "/hike Name", REQUEST_ID, None));
         let packet = json!({"schema_version":1,"request_id":REQUEST_ID,"command":"travel.span.hike",
             "status":"error","error":{"code":code,"message":"not established",
             "position":{"expedition_id":EXPEDITION,"trail_id":TRAIL}}});

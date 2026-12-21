@@ -349,16 +349,13 @@ impl UI {
         command: &str,
         request_id: &str,
     ) -> bool {
-        let Some(kind) = hike::Kind::from_command(command) else {
+        if command.trim_start_matches('/').split_whitespace().next() != Some("hike") {
             return self.sledserv_requests.record(origin, command, request_id);
-        };
-        if !self.sledserv_requests.record_hike(
-            origin,
-            command,
-            request_id,
-            kind,
-            self.focus_revision(),
-        ) {
+        }
+        if !self
+            .sledserv_requests
+            .record_hike(origin, command, request_id, self.focus_revision())
+        {
             return false;
         }
         let deadline = tokio::time::Instant::now() + hike::REQUEST_TIMEOUT;
@@ -428,6 +425,8 @@ impl UI {
         if let Some(entries) = response.catalogue {
             if let Some(entries) = entries {
                 catalogue::store(self, response.origin, entries);
+            } else if let MsgSource::Chan { serv, chan } = response.origin {
+                catalogue::invalidate_channel(self, &serv, &chan);
             }
             return Some(SledservReply::Displayed);
         }

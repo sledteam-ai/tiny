@@ -31,7 +31,6 @@ pub(crate) fn request(ui: &UI, client: &dyn Client, source: &MsgSource) {
         || !ui.is_managed_server(serv)
         || !ui.joins.is_joined(serv, chan)
         || !ui.chan_tab_exists(serv, chan)
-        || ui.catalogues.0.borrow().contains_key(source)
     {
         return;
     }
@@ -46,11 +45,18 @@ pub(crate) fn request(ui: &UI, client: &dyn Client, source: &MsgSource) {
         return;
     }
     client.send_sledserv_request(&packet, Some(origin));
-    let pending = ui.sledserv_requests.clone();
+    let ui = ui.clone();
+    let source = source.clone();
     let expiry = ui.deadline(tokio::time::Instant::now() + DEADLINE);
     tokio::task::spawn_local(async move {
-        if expiry.await {
-            pending.remove_catalogue(|entry| entry.request_id == id);
+        if expiry.await
+            && ui
+                .sledserv_requests
+                .remove_catalogue(|entry| entry.request_id == id)
+            && let MsgSource::Chan { serv, chan } = source
+        {
+            invalidate_channel(&ui, &serv, &chan);
+            ui.draw();
         }
     });
 }
@@ -65,10 +71,13 @@ impl PendingRequests {
         self.record_with_continuation(source.clone(), REQUEST, id, Continuation::Catalogue)
     }
 
-    fn remove_catalogue(&self, matches: impl Fn(&super::PendingRequest) -> bool) {
-        self.inner.borrow_mut().retain(|entry| {
+    fn remove_catalogue(&self, matches: impl Fn(&super::PendingRequest) -> bool) -> bool {
+        let mut pending = self.inner.borrow_mut();
+        let before = pending.len();
+        pending.retain(|entry| {
             !matches!(entry.continuation, Continuation::Catalogue) || !matches(entry)
         });
+        pending.len() != before
     }
 }
 
@@ -145,7 +154,7 @@ pub(super) fn decode(data: serde_json::Value) -> Option<Entries> {
 
 #[cfg(test)]
 mod tests {
-    use crate::history_tests::{Fixture, SERV, run, wait_for};
+    use crate::history_tests::{Fixture, SERV, run, run_with_timeout, wait_for};
     use libtiny_common::{ChanName, MsgSource};
     use serde_json::{Value, json};
     use term_input::Key;
@@ -201,11 +210,16 @@ mod tests {
             fixture
                 .tui
                 .set_command_completions(crate::command_metadata::sledteam_commands());
-            let commands = [
-                json!({"form":"/trail hike <name>","summary":"Establish and join a Trail"}),
-                json!({"form":"/span hike <name>","summary":"Establish and join a Span"}),
-            ];
-            for (channel, count) in [(EXPEDITION, 1), (TRAIL, 2), (SPAN, 0)] {
+            let child_trail = json!({"form":"/hike <name>","summary":"Establish and join a Trail"});
+            let child_span = json!({"form":"/hike <name>","summary":"Establish and join a Span"});
+            let sibling =
+                json!({"form":"/hike trail <name>","summary":"Establish and join a Trail"});
+            for (channel, commands) in [
+                (EXPEDITION, json!([child_trail])),
+                (TRAIL, json!([child_span, sibling])),
+                ("#01J00000000000000000000004", json!([sibling])),
+                (SPAN, json!([])),
+            ] {
                 fixture.join(channel).await;
                 let lookup = request(&mut fixture, channel).await;
                 fixture
@@ -219,39 +233,83 @@ mod tests {
                 assert!(fixture.screen().contains("/ets"));
                 assert!(!fixture.screen().contains("hike <name>"));
 
-                // A pending request leaves local help available and updates it on reply.
-                reply(&mut fixture, &lookup, json!(commands[..count])).await;
+                reply(&mut fixture, &lookup, commands.clone()).await;
                 let help = fixture.screen();
-                for (index, command) in commands.iter().enumerate() {
-                    let form = command["form"].as_str().unwrap();
-                    assert_eq!(help.contains(form), index < count, "{channel}: {form}");
+                let entries = commands.as_array().unwrap();
+                for form in ["/hike <name>", "/hike trail <name>"] {
+                    assert_eq!(
+                        help.contains(form),
+                        entries.iter().any(|entry| entry["form"] == form)
+                    );
                 }
                 fixture.scroll(Key::Esc).await;
                 wait_for(|| fixture.screen() == conversation).await;
 
                 fixture.scroll(Key::Char('/')).await;
+                let refresh = request(&mut fixture, channel).await;
+                reply(&mut fixture, &refresh, commands.clone()).await;
                 wait_for(|| fixture.screen().contains("Explain this channel’s purpose")).await;
                 let completion = fixture.screen();
-                for (index, command) in commands.iter().enumerate() {
-                    let (root, _) = command["form"].as_str().unwrap().split_once(' ').unwrap();
-                    assert_eq!(
-                        completion.contains(root),
-                        index < count,
-                        "{channel}: {root}"
-                    );
-                    assert!(!completion.contains(&format!("{root} hike")));
-                    let summary = command["summary"].as_str().unwrap();
-                    assert_eq!(
-                        completion.contains(summary),
-                        index < count,
-                        "{channel}: {summary}"
-                    );
+                assert_eq!(completion.contains("/hike"), !entries.is_empty());
+                for ch in "hike t".chars() {
+                    fixture.scroll(Key::Char(ch)).await;
                 }
+                wait_for(|| fixture.screen().contains("/hike t")).await;
+                let completion = fixture.screen();
+                assert_eq!(
+                    completion.contains("Establish and join a Trail"),
+                    entries
+                        .iter()
+                        .any(|entry| entry["form"] == "/hike trail <name>")
+                );
                 fixture.scroll(Key::Esc).await;
                 fixture.scroll(Key::Ctrl('a')).await;
                 fixture.scroll(Key::Ctrl('k')).await;
                 wait_for(|| fixture.screen() == conversation).await;
             }
+        });
+    }
+
+    #[test]
+    fn failed_or_expired_refresh_discards_cached_eligibility() {
+        run_with_timeout(std::time::Duration::from_secs(45), async {
+            let mut fixture = Fixture::connect("").await;
+            fixture.join(TRAIL).await;
+            let initial = request(&mut fixture, TRAIL).await;
+            let entries = json!([{"form":"/hike <name>","summary":"Establish and join a Span"}]);
+            reply(&mut fixture, &initial, entries.clone()).await;
+
+            enter(&fixture, "/help").await;
+            let refresh = request(&mut fixture, TRAIL).await;
+            let packet = json!({
+                "schema_version": 1, "request_id": refresh["request_id"],
+                "command": "context.commands", "status": "error",
+                "error": {"code": "origin_unavailable", "message": "Unable to resolve origin"}
+            });
+            fixture
+                .send(&[format!(
+                    ":SledServ!sled@localhost PRIVMSG {} :{packet}",
+                    fixture.nick()
+                )])
+                .await;
+            fixture.expect_no_history().await;
+            assert!(fixture.ui.catalogues.entries(&source(TRAIL)).is_empty());
+            fixture.scroll(Key::Esc).await;
+
+            enter(&fixture, "/help").await;
+            let retry = request(&mut fixture, TRAIL).await;
+            reply(&mut fixture, &retry, entries.clone()).await;
+            assert_eq!(fixture.ui.catalogues.entries(&source(TRAIL)).len(), 1);
+            fixture.scroll(Key::Esc).await;
+
+            enter(&fixture, "/help").await;
+            let expired = request(&mut fixture, TRAIL).await;
+            tokio::time::pause();
+            tokio::time::advance(super::DEADLINE + std::time::Duration::from_millis(1)).await;
+            tokio::time::resume();
+            wait_for(|| fixture.ui.catalogues.entries(&source(TRAIL)).is_empty()).await;
+            reply(&mut fixture, &expired, entries).await;
+            assert!(fixture.ui.catalogues.entries(&source(TRAIL)).is_empty());
         });
     }
 
@@ -271,8 +329,8 @@ mod tests {
             let span = request(&mut fixture, SPAN).await;
 
             let entries = json!([
-                {"form":"/trail hike <name>","summary":"Establish and join a Trail"},
-                {"form":"/span hike <name>","summary":"Establish and join a Span"}
+                {"form":"/hike <name>","summary":"Establish and join a Span"},
+                {"form":"/hike trail <name>","summary":"Establish and join a Trail"}
             ]);
             reply(&mut fixture, &span, json!([])).await;
             reply(&mut fixture, &trail, entries.clone()).await;
@@ -283,20 +341,27 @@ mod tests {
             enter(&fixture, "/??").await;
             wait_for(|| fixture.screen().contains("Sledteam Commands:")).await;
             assert!(!fixture.screen().contains("hike <name>"));
+            let span_refresh = request(&mut fixture, SPAN).await;
+            reply(&mut fixture, &span_refresh, json!([])).await;
 
             fixture
                 .ui
                 .focus_chan_tab(SERV, &ChanName::new(TRAIL.into()));
-            for ch in "/span h".chars() {
+            for ch in "/hike t".chars() {
                 fixture.scroll(Key::Char(ch)).await;
             }
-            wait_for(|| fixture.screen().contains("Establish and join a Span")).await;
+            wait_for(|| fixture.screen().contains("Establish and join a Trail")).await;
             fixture.scroll(Key::Esc).await;
             fixture.scroll(Key::Ctrl('a')).await;
             fixture.scroll(Key::Ctrl('k')).await;
             enter(&fixture, "/help").await;
             fixture.scroll(Key::Char('\r')).await;
-            wait_for(|| fixture.screen().contains("/span hike <name>")).await;
+            wait_for(|| fixture.screen().contains("/hike <name>")).await;
+            let refreshed = request(&mut fixture, TRAIL).await;
+            reply(&mut fixture, &refreshed, json!([entries[1].clone()])).await;
+            wait_for(|| !fixture.screen().contains("/hike <name>")).await;
+            assert!(fixture.screen().contains("/hike trail <name>"));
+            assert_eq!(fixture.ui.catalogues.entries(&source(TRAIL)).len(), 1);
             fixture.scroll(Key::Esc).await;
             wait_for(|| !fixture.screen().contains("Command help")).await;
 
