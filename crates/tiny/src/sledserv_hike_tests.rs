@@ -531,3 +531,6 @@ fn correlated_committed_receipts_supply_cues_once_independently_of_join_instruct
         assert!(reply.cue.is_none() && reply.join.is_none());
     }
 }
+
+#[path = "sledserv_expedition_hike_tests.rs"]
+mod expedition;

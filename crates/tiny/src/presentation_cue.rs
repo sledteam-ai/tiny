@@ -25,7 +25,8 @@ pub(crate) struct Receipt {
     pub request_id: String,
     pub command: &'static str,
     pub entity_id: String,
-    pub parent_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub established_current: Option<bool>,

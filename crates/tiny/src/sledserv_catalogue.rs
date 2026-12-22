@@ -215,7 +215,10 @@ mod tests {
             let sibling =
                 json!({"form":"/hike trail <name>","summary":"Establish and join a Trail"});
             for (channel, commands) in [
-                (EXPEDITION, json!([child_trail])),
+                (
+                    EXPEDITION,
+                    json!([child_trail, {"form":"/hike expedition <name>","summary":"Establish and join an Expedition"}]),
+                ),
                 (TRAIL, json!([child_span, sibling])),
                 ("#01J00000000000000000000004", json!([sibling])),
                 (SPAN, json!([])),
@@ -236,7 +239,11 @@ mod tests {
                 reply(&mut fixture, &lookup, commands.clone()).await;
                 let help = fixture.screen();
                 let entries = commands.as_array().unwrap();
-                for form in ["/hike <name>", "/hike trail <name>"] {
+                for form in [
+                    "/hike <name>",
+                    "/hike trail <name>",
+                    "/hike expedition <name>",
+                ] {
                     assert_eq!(
                         help.contains(form),
                         entries.iter().any(|entry| entry["form"] == form)
@@ -245,27 +252,33 @@ mod tests {
                 fixture.scroll(Key::Esc).await;
                 wait_for(|| fixture.screen() == conversation).await;
 
-                fixture.scroll(Key::Char('/')).await;
-                let refresh = request(&mut fixture, channel).await;
-                reply(&mut fixture, &refresh, commands.clone()).await;
-                wait_for(|| fixture.screen().contains("Explain this channel’s purpose")).await;
-                let completion = fixture.screen();
-                assert_eq!(completion.contains("/hike"), !entries.is_empty());
-                for ch in "hike t".chars() {
-                    fixture.scroll(Key::Char(ch)).await;
+                for (prefix, form, summary) in [
+                    ("hike t", "/hike trail <name>", "Establish and join a Trail"),
+                    (
+                        "hike e",
+                        "/hike expedition <name>",
+                        "Establish and join an Expedition",
+                    ),
+                ] {
+                    fixture.scroll(Key::Char('/')).await;
+                    let refresh = request(&mut fixture, channel).await;
+                    reply(&mut fixture, &refresh, commands.clone()).await;
+                    wait_for(|| fixture.screen().contains("Explain this channel’s purpose")).await;
+                    let completion = fixture.screen();
+                    assert_eq!(completion.contains("/hike"), !entries.is_empty());
+                    for ch in prefix.chars() {
+                        fixture.scroll(Key::Char(ch)).await;
+                    }
+                    wait_for(|| fixture.screen().contains(&format!("/{prefix}"))).await;
+                    assert_eq!(
+                        fixture.screen().contains(summary),
+                        entries.iter().any(|entry| entry["form"] == form)
+                    );
+                    fixture.scroll(Key::Esc).await;
+                    fixture.scroll(Key::Ctrl('a')).await;
+                    fixture.scroll(Key::Ctrl('k')).await;
+                    wait_for(|| fixture.screen() == conversation).await;
                 }
-                wait_for(|| fixture.screen().contains("/hike t")).await;
-                let completion = fixture.screen();
-                assert_eq!(
-                    completion.contains("Establish and join a Trail"),
-                    entries
-                        .iter()
-                        .any(|entry| entry["form"] == "/hike trail <name>")
-                );
-                fixture.scroll(Key::Esc).await;
-                fixture.scroll(Key::Ctrl('a')).await;
-                fixture.scroll(Key::Ctrl('k')).await;
-                wait_for(|| fixture.screen() == conversation).await;
             }
         });
     }

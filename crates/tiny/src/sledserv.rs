@@ -419,6 +419,7 @@ pub(crate) fn is_internal_response(msg: &str) -> bool {
                     | SUBTREE_COMMAND
                     | catalogue::RESPONSE
                     | "travel.hike"
+                    | "travel.expedition.hike"
                     | "travel.trail.hike"
                     | "travel.span.hike"
             )

@@ -22,6 +22,7 @@ const UNCONFIRMED: &str =
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
+    Expedition,
     Trail,
     Span,
 }
@@ -29,6 +30,7 @@ pub(crate) enum Kind {
 impl Kind {
     pub(super) fn from_response(command: &str) -> Option<Self> {
         match command {
+            "travel.expedition.hike" => Some(Self::Expedition),
             "travel.trail.hike" => Some(Self::Trail),
             "travel.span.hike" => Some(Self::Span),
             _ => None,
@@ -37,6 +39,7 @@ impl Kind {
 
     pub(super) fn response_command(self) -> &'static str {
         match self {
+            Self::Expedition => "travel.expedition.hike",
             Self::Trail => "travel.trail.hike",
             Self::Span => "travel.span.hike",
         }
@@ -44,6 +47,7 @@ impl Kind {
 
     fn name(self) -> &'static str {
         match self {
+            Self::Expedition => "Expedition",
             Self::Trail => "Trail",
             Self::Span => "Span",
         }
@@ -55,7 +59,7 @@ struct Entity {
     kind: Kind,
     ulid: String,
     name: String,
-    parent_id: String,
+    parent_id: Option<String>,
     effects: Option<Effects>,
     established_current: Option<bool>,
 }
@@ -123,24 +127,34 @@ pub(super) fn interpret(
             let entity = field::<Entity>(data.as_ref(), "entity").filter(|entity| {
                 Some(entity.kind) == expected
                     && is_canonical_ulid(&entity.ulid)
-                    && is_canonical_ulid(&entity.parent_id)
-                    && entity.ulid != entity.parent_id
+                    && match entity.kind {
+                        Kind::Expedition => entity.parent_id.is_none(),
+                        _ => entity.parent_id.as_ref().is_some_and(|parent| {
+                            is_canonical_ulid(parent) && parent != &entity.ulid
+                        }),
+                    }
+                    && (entity.kind == Kind::Trail || entity.established_current.is_none())
                     && !entity.name.trim().is_empty()
                     && !entity.name.contains(['\r', '\n', '\0'])
             });
             if let Some(entity) = entity {
                 let expected = entity.kind;
+                let parent = entity
+                    .parent_id
+                    .as_ref()
+                    .map_or_else(String::new, |id| format!(" under {id}"));
                 lines.push(format!(
-                    "Established {} {} ({}) under {}.",
+                    "Established {} {} ({}){}.",
                     expected.name(),
                     entity.name,
                     entity.ulid,
-                    entity.parent_id
+                    parent
                 ));
                 show_effects(entity.effects.as_ref(), &mut lines);
                 let valid_position = position_field.is_none()
                     || position.as_ref().is_some_and(|position| {
-                        expected == Kind::Span && position.trail_id == entity.parent_id
+                        expected == Kind::Span
+                            && Some(&position.trail_id) == entity.parent_id.as_ref()
                     });
                 if valid_position {
                     cue = Some(crate::presentation_cue::Receipt {
