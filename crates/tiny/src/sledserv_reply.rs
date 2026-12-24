@@ -31,7 +31,7 @@ pub(crate) struct ConnectionLifetime<'a> {
 }
 impl<'a> ConnectionLifetime<'a> {
     pub(crate) fn begin(ui: &'a crate::ui::UI, serv: &'a str) -> Self {
-        ui.clear_sledserv_hikes(serv);
+        ui.clear_sledserv_mutations(serv);
         Self {
             ui,
             connection: crate::joins::ConnectionLifetime::begin(&ui.joins, serv),

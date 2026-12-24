@@ -16,7 +16,7 @@ use crate::{
 
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const ACCESS_TIMEOUT: Duration = Duration::from_secs(10);
-const UNCONFIRMED: &str =
+pub(crate) const UNCONFIRMED: &str =
     "Establishment could not be confirmed. Inspect Terrain and sled position through /ets.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -238,10 +238,6 @@ fn show_effects(effects: Option<&Effects>, lines: &mut Vec<String>) {
     if let Some(Effects::Degraded { stage, detail }) = effects {
         lines.push(format!("Workbench warning ({stage}): {detail}"));
     }
-}
-
-pub(crate) fn report_unconfirmed(ui: &UI, origin: &MsgSource) {
-    report(ui, origin, &[UNCONFIRMED.to_owned()]);
 }
 
 pub(crate) fn report(ui: &UI, origin: &MsgSource, lines: &[String]) {

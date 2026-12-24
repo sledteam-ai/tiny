@@ -1,5 +1,7 @@
 //! UI event handling
 
+#[path = "ui_sledserv_deadline.rs"]
+mod deadline;
 #[path = "ui_participants.rs"]
 mod participants;
 
@@ -343,35 +345,6 @@ impl UI {
         }
     }
 
-    pub(crate) fn record_sledserv_request(
-        &self,
-        origin: MsgSource,
-        command: &str,
-        request_id: &str,
-    ) -> bool {
-        if command.trim_start_matches('/').split_whitespace().next() != Some("hike") {
-            return self.sledserv_requests.record(origin, command, request_id);
-        }
-        if !self
-            .sledserv_requests
-            .record_hike(origin, command, request_id, self.focus_revision())
-        {
-            return false;
-        }
-        let deadline = tokio::time::Instant::now() + hike::REQUEST_TIMEOUT;
-        let ui = self.clone();
-        let request_id = request_id.to_owned();
-        tokio::task::spawn_local(async move {
-            if ui.deadline(deadline).await
-                && let Some(origin) = ui.sledserv_requests.expire_hike(&request_id)
-            {
-                hike::report_unconfirmed(&ui, &origin);
-                ui.draw();
-            }
-        });
-        true
-    }
-
     pub(crate) fn record_sledserv_join(
         &self,
         origin: MsgSource,
@@ -393,14 +366,14 @@ impl UI {
             .terrain_browser_disconnected(serv, "Vocal is disconnected.");
     }
 
-    pub(crate) fn clear_sledserv_hikes(&self, serv: &str) {
+    pub(crate) fn clear_sledserv_mutations(&self, serv: &str) {
         catalogue::invalidate_server(self, serv);
         self.abandon_sledserv_requests(serv, true);
     }
 
-    fn abandon_sledserv_requests(&self, serv: &str, hikes_only: bool) {
-        for origin in self.sledserv_requests.clear_server(serv, hikes_only) {
-            hike::report_unconfirmed(self, &origin);
+    fn abandon_sledserv_requests(&self, serv: &str, mutations_only: bool) {
+        for lost in self.sledserv_requests.clear_server(serv, mutations_only) {
+            lost.report(self);
         }
     }
 
@@ -432,7 +405,13 @@ impl UI {
         }
         let join_ulid = response.join_ulid;
         let join_label = response.join_label;
-        let target = response.origin.to_target();
+        // Vocal may already have sent the invoking session's PART.
+        let target = match &response.origin {
+            MsgSource::Chan { serv, chan } if !self.chan_tab_exists(serv, chan) => {
+                MsgTarget::Server { serv }
+            }
+            _ => response.origin.to_target(),
+        };
         if response.is_feedback {
             self.show_command_feedback(&response.lines, &target);
         } else {

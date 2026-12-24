@@ -10,13 +10,13 @@ pub(super) fn commands() -> impl Iterator<Item = &'static Cmd> {
 }
 
 pub(super) fn dispatch_terrain_command(args: CmdArgs) -> bool {
-    // Hike help and completion come from the contextual SledServ catalogue.
+    // Contextual help and completion come from the contextual SledServ catalogue.
     let command = args.args.trim_start();
     let (noun, rest) = command
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
     let rest = rest.trim_start();
-    if noun != "hike"
+    if !matches!(noun, "hike" | "whoa")
         && !(noun == "expedition" && rest.split_whitespace().next() == Some("subtree"))
     {
         return false;

@@ -134,7 +134,10 @@ pub(super) fn decode(data: serde_json::Value) -> Option<Entries> {
         .commands
         .into_iter()
         .map(|entry| {
-            let name = entry.form.strip_prefix('/')?.strip_suffix(" <name>")?;
+            let name = match entry.form.as_str() {
+                "/whoa" => "whoa",
+                form => form.strip_prefix('/')?.strip_suffix(" <name>")?,
+            };
             if name.is_empty()
                 || entry.summary.trim().is_empty()
                 || entry.form.contains(char::is_control)
@@ -221,7 +224,11 @@ mod tests {
                 ),
                 (TRAIL, json!([child_span, sibling])),
                 ("#01J00000000000000000000004", json!([sibling])),
-                (SPAN, json!([])),
+                (
+                    SPAN,
+                    json!([{"form":"/whoa","summary":"Conclude this Span"}]),
+                ),
+                ("#01J00000000000000000000005", json!([])),
             ] {
                 fixture.join(channel).await;
                 let lookup = request(&mut fixture, channel).await;
@@ -240,6 +247,7 @@ mod tests {
                 let help = fixture.screen();
                 let entries = commands.as_array().unwrap();
                 for form in [
+                    "/whoa",
                     "/hike <name>",
                     "/hike trail <name>",
                     "/hike expedition <name>",
@@ -253,6 +261,7 @@ mod tests {
                 wait_for(|| fixture.screen() == conversation).await;
 
                 for (prefix, form, summary) in [
+                    ("wh", "/whoa", "Conclude this Span"),
                     ("hike t", "/hike trail <name>", "Establish and join a Trail"),
                     (
                         "hike e",
@@ -265,7 +274,13 @@ mod tests {
                     reply(&mut fixture, &refresh, commands.clone()).await;
                     wait_for(|| fixture.screen().contains("Explain this channel’s purpose")).await;
                     let completion = fixture.screen();
-                    assert_eq!(completion.contains("/hike"), !entries.is_empty());
+                    assert_eq!(
+                        completion.contains("/hike"),
+                        entries
+                            .iter()
+                            .any(|e| e["form"].as_str().unwrap().starts_with("/hike"))
+                    );
+                    assert_eq!(completion.contains("/whoa"), channel == SPAN);
                     for ch in prefix.chars() {
                         fixture.scroll(Key::Char(ch)).await;
                     }

@@ -12,9 +12,36 @@ use std::rc::Rc;
 
 #[path = "sledserv_hike.rs"]
 pub(crate) mod hike;
+#[path = "sledserv_whoa.rs"]
+mod whoa;
+
+pub(crate) struct LostMutation {
+    origin: MsgSource,
+    message: &'static str,
+}
+
+impl PendingRequest {
+    fn lost(&self) -> Option<LostMutation> {
+        let message = match self.continuation {
+            Continuation::Whoa => whoa::UNCONFIRMED_CONCLUSION,
+            Continuation::Hike(..) => hike::UNCONFIRMED,
+            _ => return None,
+        };
+        Some(LostMutation {
+            origin: self.origin.clone(),
+            message,
+        })
+    }
+}
 
 #[path = "sledserv_catalogue.rs"]
 pub(crate) mod catalogue;
+
+impl LostMutation {
+    pub(crate) fn report(self, ui: &crate::ui::UI) {
+        hike::report(ui, &self.origin, &[self.message.into()]);
+    }
+}
 
 pub(crate) const NICK: &str = "SledServ";
 
@@ -33,6 +60,7 @@ struct PendingRequest {
 enum Continuation {
     Browser(BrowserRequest),
     Display,
+    Whoa,
     JoinChannel,
     Catalogue,
     Hike(Option<u64>),
@@ -76,7 +104,13 @@ struct ResponseError {
 
 impl PendingRequests {
     pub(crate) fn record(&self, origin: MsgSource, command: &str, request_id: &str) -> bool {
-        self.record_with_continuation(origin, command, request_id, Continuation::Display)
+        let continuation =
+            if command.trim_start_matches('/').split_whitespace().next() == Some("whoa") {
+                Continuation::Whoa
+            } else {
+                Continuation::Display
+            };
+        self.record_with_continuation(origin, command, request_id, continuation)
     }
 
     pub(crate) fn record_hike(
@@ -89,12 +123,16 @@ impl PendingRequests {
         self.record_with_continuation(origin, command, id, Continuation::Hike(focus_revision))
     }
 
-    pub(crate) fn expire_hike(&self, id: &str) -> Option<MsgSource> {
+    pub(crate) fn expire_mutation(&self, id: &str) -> Option<LostMutation> {
         let mut pending = self.inner.borrow_mut();
         let index = pending.iter().position(|request| {
-            request.request_id == id && matches!(request.continuation, Continuation::Hike(..))
+            request.request_id == id
+                && matches!(
+                    request.continuation,
+                    Continuation::Whoa | Continuation::Hike(..)
+                )
         })?;
-        pending.remove(index).map(|request| request.origin)
+        pending.remove(index)?.lost()
     }
 
     pub(crate) fn record_join(&self, origin: MsgSource, command: &str, request_id: &str) -> bool {
@@ -145,6 +183,7 @@ impl PendingRequests {
             }
             _ if matches!(continuation, Continuation::Hike(..)) => "travel.hike".to_owned(),
             _ if matches!(continuation, Continuation::Catalogue) => catalogue::RESPONSE.to_owned(),
+            "whoa" => "travel.span.whoa".to_owned(),
             "shutdown" => "runtime.shutdown".to_owned(),
             "channel" => "channel.resolve".to_owned(),
             _ => format!("travel.{command_name}"),
@@ -198,7 +237,7 @@ impl PendingRequests {
                             || (response.command == "travel.hike"
                                 && matches!(response.outcome, Outcome::Error { .. }))
                     }
-                    Continuation::Catalogue | Continuation::Browser(_) => {
+                    Continuation::Whoa | Continuation::Catalogue | Continuation::Browser(_) => {
                         response.command == request.response_command_prefix
                     }
                     _ => {
@@ -208,7 +247,8 @@ impl PendingRequests {
                                 .strip_prefix(&request.response_command_prefix)
                                 .is_some_and(|suffix| suffix.starts_with('.'))
                     }
-                } || (response.command == "sledserv.command"
+                } || (!matches!(request.continuation, Continuation::Whoa)
+                    && response.command == "sledserv.command"
                     && matches!(response.outcome, Outcome::Error { .. })))
         })?;
         let request = pending.remove(idx).unwrap();
@@ -282,6 +322,9 @@ impl PendingRequests {
             (Continuation::JoinChannel, Outcome::Ok { .. }, None) => {
                 vec!["SledServ returned an invalid channel resolution.".to_owned()]
             }
+            (Continuation::Whoa, Outcome::Ok { data }, _) => {
+                vec![whoa::feedback(&request.origin, data.as_ref()).to_owned()]
+            }
             _ => format_response(response),
         };
         Some(LocalResponse {
@@ -298,17 +341,17 @@ impl PendingRequests {
         })
     }
 
-    pub(crate) fn clear_server(&self, serv: &str, hikes_only: bool) -> Vec<MsgSource> {
+    pub(crate) fn clear_server(&self, serv: &str, mutations_only: bool) -> Vec<LostMutation> {
         let mut abandoned = Vec::new();
         self.inner.borrow_mut().retain(|request| {
             if request.origin.serv_name() != serv {
                 return true;
             }
-            if matches!(request.continuation, Continuation::Hike(..)) {
-                abandoned.push(request.origin.clone());
+            if let Some(lost) = request.lost() {
+                abandoned.push(lost);
                 return false;
             }
-            hikes_only
+            mutations_only
         });
         abandoned
     }
@@ -418,6 +461,7 @@ pub(crate) fn is_internal_response(msg: &str) -> bool {
                 INVENTORY_COMMAND
                     | SUBTREE_COMMAND
                     | catalogue::RESPONSE
+                    | "travel.span.whoa"
                     | "travel.hike"
                     | "travel.expedition.hike"
                     | "travel.trail.hike"
