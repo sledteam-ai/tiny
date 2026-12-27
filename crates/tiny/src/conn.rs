@@ -281,11 +281,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
             let nick = match pfx {
                 Some(User { nick, .. }) | Some(Ambiguous(nick)) => nick,
                 Some(Server(_)) | None => {
-                    debug!(
-                        "PART with weird prefix: pfx={:?}, cmd={:?}",
-                        pfx,
-                        PART { chan, msg }
-                    );
+                    debug!("ignoring PART without a user prefix");
                     return;
                 }
             };
@@ -297,6 +293,7 @@ fn handle_irc_msg(ui: &UI, client: &dyn Client, msg: wire::Msg, is_multiline: bo
                 );
                 ui.set_tab_style(TabStyle::JoinOrPart, &MsgTarget::Chan { serv, chan: &chan })
             } else if ui.is_managed_server(serv)
+                && ui.chan_tab_exists(serv, &chan)
                 && let Some(reason) = msg
             {
                 ui.add_client_msg(&reason, &MsgTarget::Chan { serv, chan: &chan });

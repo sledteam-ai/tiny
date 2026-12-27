@@ -367,4 +367,4 @@ async fn operate(ui: &UI, client: &mut Client, operation: Operation) -> Outcome 
 
 #[cfg(test)]
 #[path = "control_tests.rs"]
-mod tests;
+pub(crate) mod tests;

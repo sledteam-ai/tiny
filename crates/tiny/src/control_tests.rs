@@ -6,13 +6,13 @@ const A: &str = "#01J00000000000000000000001";
 const B: &str = "#01J00000000000000000000002";
 const C: &str = "#01J00000000000000000000003";
 
-struct SocketFixture {
+pub(crate) struct SocketFixture {
     root: PathBuf,
     id: Identity,
 }
 
 impl SocketFixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = std::env::temp_dir().join(format!("tc-{}", ulid::Ulid::new()));
         fs::create_dir(&root).unwrap();
         Self {
@@ -29,12 +29,12 @@ impl SocketFixture {
         self.root.join("tiny").join(&self.id.surface_id)
     }
 
-    fn start(&self, fixture: &Fixture) -> tokio::task::JoinHandle<io::Result<()>> {
+    pub(crate) fn start(&self, fixture: &Fixture) -> tokio::task::JoinHandle<io::Result<()>> {
         let endpoint = Endpoint::bind(&self.root, self.id.clone()).unwrap();
         tokio::task::spawn_local(endpoint.serve(fixture.ui.clone(), fixture.client.clone()))
     }
 
-    fn call(&self, operation: Value) -> tokio::task::JoinHandle<Value> {
+    pub(crate) fn call(&self, operation: Value) -> tokio::task::JoinHandle<Value> {
         self.call_as(operation, self.id.clone())
     }
 

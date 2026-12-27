@@ -141,7 +141,15 @@ pub(crate) fn part_control(
     Ok(receive)
 }
 
-pub(super) fn own_departure(ui: &UI, serv: &str, chan: &ChanNameRef) {
+pub(super) fn own_departure(ui: &UI, serv: &str, chan: &ChanNameRef, part_reason: Option<&str>) {
+    // Vocal uses a native own-nick PART for retirement. Only this exact
+    // reason on a managed, recognised Terrain address ends the conversation.
+    let concluded = part_reason == Some("Span conclusion")
+        && ui.is_terrain(serv, chan)
+        && chan
+            .display()
+            .strip_prefix('#')
+            .is_some_and(is_canonical_ulid);
     let departure = ui
         .joins
         .0
@@ -153,11 +161,13 @@ pub(super) fn own_departure(ui: &UI, serv: &str, chan: &ChanNameRef) {
         });
     ui.joins.cancel(serv, chan);
     ui.cancel_channel_history(serv, chan);
-    if let Some(complete) = departure {
+    if concluded || departure.is_some() {
         ui.close_chan_tab(serv, chan);
-        let _ = complete.send(PartOutcome::Parted);
     } else {
         crate::sledserv::catalogue::invalidate_channel(ui, serv, chan);
+    }
+    if let Some(complete) = departure {
+        let _ = complete.send(PartOutcome::Parted);
     }
 }
 
@@ -172,7 +182,7 @@ pub(super) fn part_reply(
         return false;
     }
     if matches!(numeric, 403 | 442) {
-        own_departure(ui, serv, chan);
+        own_departure(ui, serv, chan, None);
     } else if let Some(complete) = ui
         .joins
         .0

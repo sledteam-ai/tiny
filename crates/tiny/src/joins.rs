@@ -410,14 +410,14 @@ pub(crate) fn observe_event(ui: &UI, client: &dyn Client, event: &libtiny_client
                     && params[1] == client.get_nick() =>
             {
                 let chan = ChanNameRef::new(&params[0]);
-                membership::own_departure(ui, serv, chan);
+                membership::own_departure(ui, serv, chan, None);
             }
-            Cmd::PART { chan, .. }
+            Cmd::PART { chan, msg: reason }
                 if matches!(&msg.pfx,
                 Some(Pfx::User { nick, .. }) | Some(Pfx::Ambiguous(nick))
                     if nick == &client.get_nick()) =>
             {
-                membership::own_departure(ui, serv, chan);
+                membership::own_departure(ui, serv, chan, reason.as_deref());
             }
             Cmd::ERROR { .. } => {
                 crate::sledserv::catalogue::invalidate_server(ui, serv);
