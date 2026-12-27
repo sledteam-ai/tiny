@@ -170,6 +170,8 @@ fn membership_calls_wait_for_irc_and_preserve_focus_and_late_outcomes() {
             "Terrain channel already has a musher connection"
         );
 
+        let absence = || json!({"kind":"inspect_absence","channel": B});
+        assert_eq!(socket.call(absence()).await.unwrap()["status"], "busy");
         let parting = socket.call(part(B));
         fixture
             .until(|line| line.starts_with(&format!("PART {B}")))
@@ -185,6 +187,9 @@ fn membership_calls_wait_for_irc_and_preserve_focus_and_late_outcomes() {
             .send(&[format!(":{}!u@h PART {B}", fixture.nick())])
             .await;
         wait_for(|| !fixture.ui.joins.is_joined(SERV, ChanNameRef::new(B))).await;
+        let verified = socket.call(absence()).await.unwrap();
+        assert_eq!(verified["status"], "ok");
+        assert_eq!(verified["membership"]["confirmed_channels"], json!([A]));
         assert_eq!(
             socket.call(part(B)).await.unwrap()["status"],
             "already_absent"

@@ -71,6 +71,7 @@ struct Request {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
     Inspect,
+    InspectAbsence { channel: String },
     Join { channel: String, label: String },
     Part { channel: String },
     Exit,
@@ -280,9 +281,23 @@ fn terrain_id(channel: &str) -> Option<&str> {
 async fn operate(ui: &UI, client: &mut Client, operation: Operation) -> Outcome {
     let serv = client.get_serv_name().to_owned();
     match operation {
-        Operation::Inspect => Outcome::Ok {
-            membership: ui.joins.snapshot(ui, client),
-        },
+        Operation::Inspect | Operation::InspectAbsence { .. } => {
+            // Read the tab and JOIN intent in one UI turn. A delayed Vocal
+            // departure must not race a second client-initiated PART.
+            if let Operation::InspectAbsence { channel } = operation {
+                if terrain_id(&channel).is_none() {
+                    return Outcome::Invalid {
+                        reason: "Expected a canonical Terrain Channel.",
+                    };
+                }
+                if ui.chan_tab_exists(&serv, ChanNameRef::new(&channel)) {
+                    return Outcome::Busy;
+                }
+            }
+            Outcome::Ok {
+                membership: ui.joins.snapshot(ui, client),
+            }
+        }
         Operation::Join { channel, label } => {
             let Some(id) = terrain_id(&channel)
                 .filter(|_| !label.trim().is_empty() && !label.chars().any(char::is_control))
