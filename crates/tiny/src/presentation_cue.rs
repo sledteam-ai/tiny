@@ -65,6 +65,7 @@ impl Context {
 
     async fn deliver(&self, ui: &UI, receipt: &Receipt) -> Result<String, String> {
         if !self.config_root.is_absolute() || !self.program.is_absolute() {
+            log::warn!("Handlebar presentation executor unresolved");
             return Err("installed Handlebar invocation paths are unavailable".into());
         }
         let request = serde_json::json!({
@@ -78,6 +79,12 @@ impl Context {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()
+            .inspect_err(|error| {
+                log::warn!(
+                    "Handlebar presentation spawn failed kind={:?}",
+                    error.kind()
+                )
+            })
             .map_err(|error| format!("start Handlebar: {error}"))?;
         let mut stdout = child
             .stdout
@@ -90,11 +97,16 @@ impl Context {
             result = async {
                 stdout.read_to_end(&mut output).await?;
                 if output.len() as u64 > MAX_RESPONSE {
+                    log::warn!("Handlebar presentation reply oversized");
                     return Err(std::io::Error::other("Handlebar response exceeds limit"));
                 }
                 child.wait().await
-            } => result.map_err(|error| error.to_string()),
+            } => result.map_err(|error| {
+                log::warn!("Handlebar presentation stream or wait failed kind={:?}", error.kind());
+                error.to_string()
+            }),
             elapsed = deadline => Err(if elapsed {
+                log::warn!("Handlebar presentation deadline exceeded");
                 "Handlebar invocation timed out".into()
             } else {
                 "Tiny is closing".into()
@@ -109,9 +121,12 @@ impl Context {
                 return Err(error);
             }
         };
-        let response: Value = serde_json::from_slice(&output)
-            .map_err(|_| format!("invalid Handlebar response ({status})"))?;
+        let response: Value = serde_json::from_slice(&output).map_err(|_| {
+            log::warn!("Handlebar presentation reply malformed status={status}");
+            format!("invalid Handlebar response ({status})")
+        })?;
         if response["schema_version"] != 1 {
+            log::warn!("Handlebar presentation schema unsupported status={status}");
             return Err("unsupported Handlebar response schema".into());
         }
         if status.success()
@@ -132,11 +147,29 @@ impl Context {
                 (Some("deferred"), None) => {
                     Ok("Terrain committed. Presentation transition is deferred.".into())
                 }
-                _ => Err("unknown Handlebar presentation outcome".into()),
+                _ => {
+                    log::warn!("Handlebar presentation outcome invalid status={status}");
+                    Err("unknown Handlebar presentation outcome".into())
+                }
             }
         } else {
             let code = response["error"]["code"].as_str().unwrap_or("unknown");
-            log::warn!("Handlebar presentation update failed: {response}");
+            let cause = if status.success() {
+                "uncorrelated_reply"
+            } else {
+                match code {
+                    "busy"
+                    | "terrain_unavailable"
+                    | "stale_trip"
+                    | "stale_surface"
+                    | "invalid_request"
+                    | "no_active_trip"
+                    | "installation_mismatch"
+                    | "state_failure" => code,
+                    _ => "unknown_exit",
+                }
+            };
+            log::warn!("Handlebar presentation update failed status={status} cause={cause}");
             Err(match code {
                 "busy" => "presentation is busy",
                 "terrain_unavailable" => "current Terrain is unavailable",
