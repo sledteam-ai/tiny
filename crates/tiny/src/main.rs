@@ -9,6 +9,7 @@ mod conn;
 mod conn_task;
 mod control;
 mod debug_logging;
+mod diagnostics;
 mod history;
 #[cfg(test)]
 mod history_tests;
@@ -40,6 +41,10 @@ use std::process::exit;
 #[macro_use]
 extern crate log;
 
+fn startup_failure(stage: &'static str) {
+    diagnostics::record("error", format_args!("Tiny startup failed stage={stage}"));
+}
+
 fn main() {
     let cli::Args {
         servers: server_args,
@@ -47,6 +52,7 @@ fn main() {
         sledteam_session,
         sledteam_vocal,
     } = cli::parse();
+    diagnostics::init();
     let sledteam_session = match sledteam_session
         .as_deref()
         .map(sledteam_session::SledteamSession::parse)
@@ -55,19 +61,22 @@ fn main() {
         Ok(session) => session,
         Err(error) => {
             eprintln!("{error}");
+            startup_failure("session");
             exit(1);
         }
     };
     let config_path = config_path.unwrap_or_else(config::get_config_path);
     if config_path.is_dir() {
         println!("The config path is a directory.");
-        ::std::process::exit(1);
+        startup_failure("settings");
+        exit(1);
     } else if !config_path.is_file() {
         if let Err(error) = config::generate_default_config(&config_path) {
             eprintln!(
                 "Can't create IRC settings at {}: {error}",
                 config_path.display()
             );
+            startup_failure("settings");
             exit(1);
         }
     } else {
@@ -75,6 +84,7 @@ fn main() {
             Err(error) => {
                 println!("Can't parse config file:");
                 println!("{error}");
+                startup_failure("settings");
                 exit(1);
             }
             Ok(mut config) => {
@@ -87,6 +97,7 @@ fn main() {
                     for error in config_errors {
                         println!("- {error}");
                     }
+                    startup_failure("settings");
                     exit(1);
                 }
 
@@ -96,11 +107,15 @@ fn main() {
                 ) {
                     println!("Config file error:");
                     println!("- Cannot expand variable: {var_error}");
+                    startup_failure("settings");
                     exit(1);
                 };
 
                 let config = match config.read_passwords() {
-                    None => exit(1),
+                    None => {
+                        startup_failure("authentication_settings");
+                        exit(1)
+                    }
                     Some(config) => config,
                 };
 
@@ -114,6 +129,7 @@ fn main() {
                     (Some(endpoint), Some(session)) => {
                         if let Err(error) = configure_managed_server(&mut servers, &endpoint) {
                             eprintln!("{error}");
+                            startup_failure("managed_server");
                             exit(1);
                         }
                         Some((endpoint.host, session))
@@ -121,6 +137,7 @@ fn main() {
                     (None, None) => None,
                     _ => {
                         eprintln!("Sledteam requires both --sledteam-vocal and --sledteam-session");
+                        startup_failure("managed_connection");
                         exit(1);
                     }
                 };
@@ -198,6 +215,7 @@ fn run(
         Ok(control) => control,
         Err(error) => {
             eprintln!("Managed Tiny control: {error}");
+            startup_failure("control");
             exit(1);
         }
     };
@@ -210,6 +228,10 @@ fn run(
         None => DEBUG_LOG_FILE.into(),
     };
     debug_logging::init(debug_log_file);
+    diagnostics::record(
+        "debug",
+        format_args!("Tiny starting managed={}", managed.is_some()),
+    );
 
     // One task for each client to handle IRC events
     // One task for TUI events
@@ -263,6 +285,10 @@ fn run(
                 .unwrap_or_default(),
         );
         tui.presentation = control.as_ref().map(control::Endpoint::presentation);
+        diagnostics::record(
+            "info",
+            format_args!("Tiny interface ready managed={} control={}", managed.is_some(), control.is_some()),
+        );
         if let Some((serv, _)) = &managed {
             tui.bind_managed_server(serv);
         }
@@ -331,7 +357,8 @@ fn run(
             tokio::select! {
                 () = &mut ui_task => {}
                 result = serving => {
-                    error!("Tiny control endpoint stopped: {result:?}");
+                    let kind = result.as_ref().err().map(std::io::Error::kind);
+                    diagnostics::record("error", format_args!("Tiny control endpoint stopped io_kind={kind:?}"));
                     tui.quit(None);
                     ui_task.await;
                 }
@@ -342,6 +369,7 @@ fn run(
     });
 
     runtime.block_on(local);
+    diagnostics::record("debug", format_args!("Tiny stopped"));
 }
 
 fn session_autojoin(

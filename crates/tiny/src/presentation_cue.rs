@@ -64,8 +64,20 @@ impl Context {
     }
 
     async fn deliver(&self, ui: &UI, receipt: &Receipt) -> Result<String, String> {
+        let request_id = receipt
+            .request_id
+            .parse::<ulid::Ulid>()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| "invalid".into());
+        crate::diagnostics::record(
+            "debug",
+            format_args!("submitting Handlebar presentation request_id={request_id}"),
+        );
         if !self.config_root.is_absolute() || !self.program.is_absolute() {
-            log::warn!("Handlebar presentation executor unresolved");
+            crate::diagnostics::record(
+                "warn",
+                format_args!("Handlebar presentation request_id={request_id} executor unresolved"),
+            );
             return Err("installed Handlebar invocation paths are unavailable".into());
         }
         let request = serde_json::json!({
@@ -80,9 +92,12 @@ impl Context {
             .kill_on_drop(true)
             .spawn()
             .inspect_err(|error| {
-                log::warn!(
-                    "Handlebar presentation spawn failed kind={:?}",
-                    error.kind()
+                crate::diagnostics::record(
+                    "warn",
+                    format_args!(
+                        "Handlebar presentation request_id={request_id} spawn failed kind={:?}",
+                        error.kind()
+                    ),
                 )
             })
             .map_err(|error| format!("start Handlebar: {error}"))?;
@@ -97,18 +112,23 @@ impl Context {
             result = async {
                 stdout.read_to_end(&mut output).await?;
                 if output.len() as u64 > MAX_RESPONSE {
-                    log::warn!("Handlebar presentation reply oversized");
                     return Err(std::io::Error::other("Handlebar response exceeds limit"));
                 }
                 child.wait().await
             } => result.map_err(|error| {
-                log::warn!("Handlebar presentation stream or wait failed kind={:?}", error.kind());
+                let stage = if output.len() as u64 > MAX_RESPONSE {
+                    "oversized"
+                } else {
+                    "stream_or_wait"
+                };
+                crate::diagnostics::record("warn", format_args!("Handlebar presentation request_id={request_id} stage={stage} kind={:?}", error.kind()));
                 error.to_string()
             }),
             elapsed = deadline => Err(if elapsed {
-                log::warn!("Handlebar presentation deadline exceeded");
+                crate::diagnostics::record("warn", format_args!("Handlebar presentation request_id={request_id} deadline exceeded"));
                 "Handlebar invocation timed out".into()
             } else {
+                crate::diagnostics::record("debug", format_args!("presentation cancelled during shutdown request_id={request_id}"));
                 "Tiny is closing".into()
             }),
         };
@@ -122,11 +142,21 @@ impl Context {
             }
         };
         let response: Value = serde_json::from_slice(&output).map_err(|_| {
-            log::warn!("Handlebar presentation reply malformed status={status}");
+            crate::diagnostics::record(
+                "warn",
+                format_args!(
+                    "Handlebar presentation request_id={request_id} reply malformed status={status}"
+                ),
+            );
             format!("invalid Handlebar response ({status})")
         })?;
         if response["schema_version"] != 1 {
-            log::warn!("Handlebar presentation schema unsupported status={status}");
+            crate::diagnostics::record(
+                "warn",
+                format_args!(
+                    "Handlebar presentation request_id={request_id} schema unsupported status={status}"
+                ),
+            );
             return Err("unsupported Handlebar response schema".into());
         }
         if status.success()
@@ -139,16 +169,43 @@ impl Context {
             let outcome = data["presentation"].as_str();
             let message = data["presentation_detail"]["message"].as_str();
             match (outcome, message) {
-                (Some("applied" | "no_change"), Some(message)) => Ok(message.to_owned()),
+                (Some("applied" | "no_change"), Some(message)) => {
+                    crate::diagnostics::record(
+                        "debug",
+                        format_args!("presentation confirmed request_id={request_id}"),
+                    );
+                    Ok(message.to_owned())
+                }
                 (
-                    Some("deferred" | "refused" | "partial" | "unconfirmed" | "unavailable"),
+                    Some(
+                        outcome @ ("deferred" | "refused" | "partial" | "unconfirmed"
+                        | "unavailable"),
+                    ),
                     Some(message),
-                ) => Ok(format!("Terrain committed. {message}")),
+                ) => {
+                    // Handlebar owns confirmed degradation. Tiny owns a lost exchange.
+                    crate::diagnostics::record(
+                        "debug",
+                        format_args!(
+                            "presentation delegated request_id={request_id} outcome={outcome}"
+                        ),
+                    );
+                    Ok(format!("Terrain committed. {message}"))
+                }
                 (Some("deferred"), None) => {
+                    crate::diagnostics::record(
+                        "debug",
+                        format_args!("presentation deferred request_id={request_id}"),
+                    );
                     Ok("Terrain committed. Presentation transition is deferred.".into())
                 }
                 _ => {
-                    log::warn!("Handlebar presentation outcome invalid status={status}");
+                    crate::diagnostics::record(
+                        "warn",
+                        format_args!(
+                            "Handlebar presentation request_id={request_id} outcome invalid status={status}"
+                        ),
+                    );
                     Err("unknown Handlebar presentation outcome".into())
                 }
             }
@@ -169,7 +226,17 @@ impl Context {
                     _ => "unknown_exit",
                 }
             };
-            log::warn!("Handlebar presentation update failed status={status} cause={cause}");
+            let level = if status.success() || cause == "unknown_exit" {
+                "warn"
+            } else {
+                "debug"
+            };
+            crate::diagnostics::record(
+                level,
+                format_args!(
+                    "Handlebar presentation request_id={request_id} update failed status={status} cause={cause}"
+                ),
+            );
             Err(match code {
                 "busy" => "presentation is busy",
                 "terrain_unavailable" => "current Terrain is unavailable",
@@ -180,3 +247,7 @@ impl Context {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "presentation_diagnostics_tests.rs"]
+mod diagnostics_tests;

@@ -25,6 +25,8 @@ pub(crate) async fn task_with_linger(
     let _connection_lifetime =
         crate::sledserv::ConnectionLifetime::begin(&ui, client.get_serv_name());
     let mut rcv_ev = ReceiverStream::new(rcv_ev);
+    let mut interrupted = false;
+    let mut retries = 0u64;
     let mut focus = ui
         .is_managed_server(client.get_serv_name())
         .then(|| ui.subscribe_focus())
@@ -73,6 +75,18 @@ pub(crate) async fn task_with_linger(
             return;
         }
         let camp = crate::camp_arrival::own_join_channel(&ev, &*client);
+        use libtiny_client::Event;
+        let connected = matches!(ev, Event::Connected);
+        let failure = match &ev {
+            Event::IoErr(error) => Some(("io", Some(error.kind()))),
+            Event::ConnectionClosed => Some(("remote_close", None)),
+            Event::TlsErr(_) => Some(("tls", None)),
+            Event::CantResolveAddr => Some(("resolve", None)),
+            Event::RegistrationFailed(_) => Some(("registration", None)),
+            Event::Disconnected => Some(("disconnected", None)),
+            _ => None,
+        };
+        let retry = matches!(ev, Event::Disconnected);
         if handle_conn_ev(&ui, &*client, ev) {
             ui.camp_arrival.cancel();
             // Let the application-wide quit event send the sole Client::quit command.
@@ -80,6 +94,36 @@ pub(crate) async fn task_with_linger(
             ui.clear_terminal_on_exit();
             ui.quit(None);
             return;
+        }
+        if ui.is_managed_server(client.get_serv_name()) {
+            if connected {
+                if interrupted {
+                    crate::diagnostics::record(
+                        "info",
+                        format_args!("Vocal connection recovered retries={retries}"),
+                    );
+                } else {
+                    crate::diagnostics::record("debug", format_args!("Vocal connected"));
+                }
+                interrupted = false;
+                retries = 0;
+            } else if let Some((stage, kind)) = failure {
+                if retry {
+                    retries = retries.saturating_add(1);
+                }
+                let level = if !interrupted || (retry && retries.is_multiple_of(10)) {
+                    "warn"
+                } else {
+                    "debug"
+                };
+                crate::diagnostics::record(
+                    level,
+                    format_args!(
+                        "Vocal connection interrupted stage={stage} kind={kind:?} retries={retries}"
+                    ),
+                );
+                interrupted = true;
+            }
         }
         ui.draw();
         crate::history::request_focused(&ui, &*client);

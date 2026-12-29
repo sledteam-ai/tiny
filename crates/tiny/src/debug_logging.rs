@@ -24,11 +24,16 @@ const DATE_TIME_FORMAT: &[BorrowedFormatItem<'_>] =
     format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
 
 pub(crate) fn init(path: PathBuf) {
+    if std::env::var_os("TINY_LOG").is_none() {
+        return;
+    }
     let filter = filter::Builder::from_env("TINY_LOG").build();
     let sink = Mutex::new(LazyFile::new(path));
 
-    log::set_max_level(filter.filter());
-    log::set_boxed_logger(Box::new(Logger { sink, filter })).unwrap();
+    let level = filter.filter();
+    if log::set_boxed_logger(Box::new(Logger { sink, filter })).is_ok() {
+        log::set_max_level(level);
+    }
 }
 
 struct Logger {
@@ -46,7 +51,10 @@ impl Log for Logger {
             return;
         }
 
-        self.sink.lock().unwrap().with_file(|file| {
+        let Ok(mut sink) = self.sink.lock() else {
+            return;
+        };
+        sink.with_file(|file| {
             let _ = writeln!(
                 file,
                 "[{}] {} [{}:{}] {}",

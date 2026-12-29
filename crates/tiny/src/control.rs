@@ -201,6 +201,13 @@ impl Endpoint {
             socket: _socket,
         } = self;
         let listener = UnixListener::from_std(listener)?;
+        crate::diagnostics::record(
+            "debug",
+            format_args!(
+                "managed control listening surface_id={}",
+                identity.surface_id
+            ),
+        );
         let mut calls = JoinSet::new();
         let exiting = Rc::new(Cell::new(false));
         loop {
@@ -257,6 +264,27 @@ async fn serve_call(
             reason: "Malformed, oversized or incomplete request.",
         },
     };
+    // Helmsman owns reminders for failed retirement checks across calls.
+    let (level, outcome) = match &result {
+        Outcome::Ok { .. } => ("trace", "observed"),
+        Outcome::Joined => ("debug", "joined"),
+        Outcome::AlreadyJoined => ("debug", "already_joined"),
+        Outcome::Parted => ("debug", "parted"),
+        Outcome::AlreadyAbsent => ("debug", "already_absent"),
+        Outcome::Accepted => ("debug", "exit_accepted"),
+        Outcome::Refused { .. } => ("debug", "refused"),
+        Outcome::Unavailable { .. } => ("debug", "unavailable"),
+        Outcome::Unconfirmed { .. } => ("debug", "unconfirmed"),
+        Outcome::Busy => ("debug", "busy"),
+        Outcome::Invalid { .. } => ("debug", "invalid"),
+    };
+    crate::diagnostics::record(
+        level,
+        format_args!(
+            "managed control result={outcome} surface_id={}",
+            identity.surface_id
+        ),
+    );
     let response = Response {
         schema_version: 1,
         identity: &identity,
@@ -266,7 +294,15 @@ async fn serve_call(
     if let Ok(mut frame) = serde_json::to_vec(&response) {
         frame.push(b'\n');
         if frame.len() <= MAX_FRAME {
-            let _ = timeout(IO_TIMEOUT, stream.write_all(&frame)).await;
+            if !matches!(
+                timeout(IO_TIMEOUT, stream.write_all(&frame)).await,
+                Ok(Ok(()))
+            ) {
+                crate::diagnostics::record(
+                    "debug",
+                    format_args!("managed control reply delivery unconfirmed"),
+                );
+            }
         }
     }
     if exit {
